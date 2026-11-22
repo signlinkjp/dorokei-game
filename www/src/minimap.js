@@ -2,7 +2,7 @@
 // 広い街で迷わないように、街の形・お宝・ゲート・牢屋・近くの相手を右上に表示する。
 import { MAP, ROLE } from './core.js';
 
-const CSS_W = 152; // 表示サイズ（CSS px）
+const CSS_W = 176; // 表示サイズ（CSS px・Build 7 で 152 → 176 に拡大）
 const RADAR_RANGE = 27; // 敵が見える距離（m）
 
 export class Minimap {

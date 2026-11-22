@@ -207,6 +207,18 @@ html, body {
 }
 .note.spy { background: rgba(139, 92, 246, 0.94); color: #ffffff; }
 .note.hidden-note { background: rgba(47, 143, 74, 0.95); color: #ffffff; }
+/* Build 7: お宝の移動案内（金色・少し目立たせる。左端のままなので画面中央は空く） */
+.note.treasure {
+  background: linear-gradient(90deg, rgba(255, 198, 58, 0.97), rgba(255, 149, 40, 0.97));
+  color: #3a2200; text-shadow: 0 1px 0 rgba(255, 255, 255, 0.35);
+  border: 1.5px solid #ffffff;
+  max-width: min(52vw, 250px);
+  animation: treasureIn 0.35s ease-out;
+}
+@keyframes treasureIn {
+  from { transform: translateX(-14px); opacity: 0; }
+  to { transform: translateX(0); opacity: 1; }
+}
 
 /* controls */
 .controls { position: absolute; inset: 0; pointer-events: none; }
@@ -589,9 +601,10 @@ html, body {
   .hud-card.timer b { font-size: 18px; }
   .hud-btn { min-width: 46px; font-size: 11px; }
   .hud-btn.menu { min-width: 40px; font-size: 15px; }
-  .hud-stack { max-width: min(54vw, 240px); gap: 5px; }
+  .hud-stack { max-width: min(44vw, 240px); gap: 5px; }
   .radar { padding: 4px; }
-  #minimap { width: 118px !important; height: 118px !important; }
+  /* Build 7: レーダーを 118 → 160px に拡大（左のHUDとは重ならない幅に調整） */
+  #minimap { width: 160px !important; height: 160px !important; }
   .role-card { padding: 6px 9px 7px; }
   .role-tag { font-size: 10.5px; padding: 2px 8px; }
   .role-mission { font-size: 12px; }
@@ -624,7 +637,8 @@ html, body {
   .stick { width: 104px; height: 104px; }
   .action-btn { width: 92px; height: 92px; }
   .radar { padding: 3px; }
-  #minimap { width: 104px !important; height: 104px !important; }
+  /* Build 7: 横画面（高さ560px以下）のレーダーも 104 → 156px に拡大 */
+  #minimap { width: 156px !important; height: 156px !important; }
   .hud-stack { max-width: min(40vw, 260px); gap: 4px; }
   .hud-card { min-width: 44px; padding: 2px 6px 3px; }
   .hud-card b { font-size: 15px; }

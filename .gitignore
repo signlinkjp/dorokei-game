@@ -13,3 +13,6 @@ ios/App/Pods/
 
 # ローカル確認用のブラウザ資材（重量物）
 .browser-libs/
+
+# 調査用に生成するデバッグ版コア（node tools/mk-core-dbg.mjs が作る・アプリには入れない）
+www/src/core-dbg.mjs

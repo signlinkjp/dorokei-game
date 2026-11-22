@@ -440,13 +440,21 @@ test('勝利: 本物の泥棒が1人でも自由なら、時間内は試合を�
 });
 
 // ---- 5. Build 6 の出荷準備 ------------------------------------------------
-test('Build 6 のビルド番号（pbxproj 2箇所と index.html 表記）', () => {
+test('Build 6 のビルド番号（当時の定義と、現在のビルドが 6 以上）', () => {
+  // 当時のワークフロー定義はそのまま保存しておく（ビルド番号6）
+  const yml = read('docs/ios-testflight-build6.yml');
+  assert.match(yml, /BUILD_NUMBER: "6"/);
+  assert.match(yml, /CURRENT_PROJECT_VERSION = 6;/);
+  // 現在のリポジトリは常に最新ビルドを出荷するので、番号は「6 以上・2箇所同じ」だけを見る
   const pbx = read('ios/App/App.xcodeproj/project.pbxproj');
   const versions = [...pbx.matchAll(/CURRENT_PROJECT_VERSION = (\d+);/g)].map((m) => Number(m[1]));
   assert.equal(versions.length, 2, 'ビルド番号の指定が2箇所でない');
-  assert.deepEqual(versions, [6, 6], 'ビルド番号が6になっていない');
-  assert.match(read('www/index.html'), /Build 6/);
-  assert.ok(!/Build 5/.test(read('www/index.html')), 'Build 5 の表記が残っている');
+  assert.ok(versions.every((v) => v >= 6), `ビルド番号が Build 6 より小さい (${versions})`);
+  assert.equal(versions[0], versions[1], '2箇所のビルド番号が違う');
+  const html = read('www/index.html');
+  assert.match(html, /Build ([0-9]+)/);
+  assert.ok(Number(/Build ([0-9]+)/.exec(html)[1]) >= 6, 'index.html のビルド表記が古い');
+  assert.ok(!/Build 5/.test(html), 'Build 5 の表記が残っている');
 });
 
 test('Build 6 のワークフロー定義（1行目がビルド名コメント・BUILD_NUMBER と preflight が6）', () => {

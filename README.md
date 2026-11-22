@@ -1,4 +1,4 @@
-# DOROKEI — ドロケー × 人狼（Build 6：ホーム往復の音切れ対策・確保判定の手触り・役ヒントON/OFF・スパイだけ残った時の決着）
+# DOROKEI — ドロケー × 人狼（Build 7：レーダー＆キャラ拡大・救出3秒CD・お宝30秒移動・AIのバタつき修正）
 
 警官と泥棒の鬼ごっこ（ドロケー）に、人狼の「スパイ」を混ぜた 3D アクション。
 HTML/CSS/JS + Three.js（CDN 不使用・`www/vendor/three.module.js` に同梱）だけで動き、
@@ -8,6 +8,51 @@ Capacitor の iOS シェル（`ios/`）でそのままアプリになります�
 - **150m × 150m** の広い街（銀行・宝石店・美術館・公園・駅・商店街・駐車場・路地・警察署）
 - 右上に **ミニマップ（レーダー）**、左下バーチャルスティック、右下の文脈アクションボタン
 - お宝は **10箇所の候補から人数に応じて3〜5個** をランダム配置（捕まった時・戻された時は別の場所へ隠し戻し）
+
+## Build 7 で入ったもの（実機フィードバック5項目）
+
+1. **レーダー（ミニマップ）を拡大**（`minimap.js` / `styles.css`）：
+   表示サイズ **152 → 176px**（狭い画面は 118 → 160px、横画面は 104 → 156px）。
+   左の HUD（タイマー・役職・ミッション・イベント）とは重ならないよう、
+   HUD 側の最大幅も `54vw → 44vw` に絞ってある（縦 430px 幅でも約 25px の余白）。
+2. **キャラクターと頭上のアルファベットをそれぞれ拡大**（`render.js`）：
+   キャラ本体は **×1.16**（`CHAR_SCALE`・当たり判定 0.62m はそのまま）、
+   頭上タグは **YOU 1.26×0.63 → 1.36×0.68／仲間 A・B… 0.84×0.42 → 0.92×0.46**。
+   さらに進行方向の切り替わりを数フレームかけて回すようにし（`dt * 16` の補間）、
+   180°反転が「バッ」と切り替わって見えるのを抑えた。
+3. **救出のクールダウンを「した側・された側とも3秒」に統一**（`core.js`）：
+   Build 5 の「された側5秒／した側1.4秒」を **`rescueActionCooldown = 3.0`** 1本にまとめ、
+   長押し救出・タッチ救出・CPU 泥棒の判断をすべて `canRescue()` に通した。
+   救出直後の無敵（2.5秒）とちょい加速（1.2倍・1.5秒）はそのまま。
+   助けた泥棒は5秒間は牢屋へ引き返さず、お宝へ向かう（`ai.rescueRest`）。
+4. **まだ盗まれていないお宝の30秒ごとの案内＆移動**（`core.js` / `main.js` / `i18n.js`）：
+   `treasureRelocateEvery = 30` 秒ごとに `relocateVaultTreasures()` が、
+   **`state === 'vault'`（フィールドに残っている）お宝だけ**を別の候補地へ移す。
+   移動先は他のお宝が使っていない場所で、**警官が14m以内にいる場所は避ける**
+   （`treasureSafeRange`。全滅なら一番遠い場所）。持っている／搬出済み／隠し戻し中のお宝には触らない。
+   画面には左端の案内レールに金色の帯で「💎 まだ盗まれていないお宝が「公園」へ移動した（残り3個）」を
+   3.5秒だけ出す（画面中央・タイマー・レーダーには重ならない）。
+5. **CPU のバタつき（同じ場所での反転・震え）の原因を特定して修正**（`core.js`）：
+   - 泥棒の「逃げる↔お宝へ」が **12m の境目を毎秒またいで往復**していた
+     （`fleeRelease` で射程を広げただけでは足りず、境目の外で相手を見失うと戻っていた）。
+     → 逃げている間は**最後に見た警官の位置を覚えて**逃げ続け、警官が射程内にいる間は逃げを切らない。
+   - 2人の警官が同じ距離にいると **逃げる相手が毎フレーム入れ替わり、逃げる向きが左右反転**していた
+     → `pickThreat()` で覚えた相手を優先。
+   - 警官が **同じ距離の2人の泥棒の間で追う相手を入れ替え**、その場で揺れていた
+     → `pickChaseTarget()`（1.2秒キープ＋視界外3mまで追跡）とダッシュの0.5秒キープ。
+   - 牢屋の前で **「自分が行く」担当が毎フレーム入れ替わり**、牢屋の前で震えていた
+     → `nearestRescuer()` をゲーム全体で1人に固定（2m の遊び幅）。
+   - 「救出に向かう」「牢屋が張り込み中」「仲間についていく（潜入捜査官）」の判定が
+     **距離の境目で真偽を細かく行き来**していた → すべてヒステリシス付きに。
+   - A*経路に乗った直後に直線が見通せると経路を捨て、**経路↔直線で向きが振れていた**
+     → `pathKeep` で0.45秒は経路を維持。経路の**後ろに取り残された点を飛ばす**。
+   - 引っかかった時の回り込みが **毎回左右入れ替わって壁の前を行き来**していた → 回り込む側を記憶。
+   - 目的地に着いたキャラが **同士の押し合いだけで小刻みに震えていた** → 動く気がないフレームは反発を切る。
+   検証（`tools/ai-steadiness.mjs`・8人×5シード×120秒の全員CPU）:
+   **反転 68.4→12.5回/分、その場での往復（バタつき）52.0→4.7回/分**。
+6. **Build 7 として配信**：`CURRENT_PROJECT_VERSION = 7`（2箇所）、`www/index.html` の表記、
+   `docs/ios-testflight-build7.yml`。ワークフローは **pbxproj からビルド番号を自動で読む**方式に変え、
+   次回以降は pbxproj の番号を上げるだけで Safari の貼り替えが不要になった。
 
 ## Build 6 で入ったもの（Build 5 実機フィードバック：動画2本＋スクショ1枚＋4項目）
 
@@ -208,7 +253,8 @@ PATH=/workspace/.tools/node22/bin:$PATH npm run serve   # http://127.0.0.1:8899/
   **4.5m以内**の隠れている泥棒を炙り出して確保。クールタイム1.6秒（CPU警官も捜索する）
 - **警察側スパイの解錠**：牢屋前で1.5秒。**他の警察に7.5m以内で見られると正体発覚**
 - **泥棒側スパイのお宝戻し**：ゲート前で1.5秒。**他の泥棒に7.5m以内で見られると正体発覚**。戻せるのは1個ごとに5秒後
-- **救出された側の制限**：助けられた泥棒は、自分の逃走から**5秒**たつまで次の仲間を助けられない
+- **救出のクールダウン（Build 7）**：仲間を助けたら、**助けた側も助けられた側も3秒**は次の仲間を助けられない（CPU の泥棒も同じ）
+- **お宝の移動（Build 7）**：まだ盗まれていないお宝は**30秒ごと**に「どこへ移ったか」の案内が出て、警官のいない別の候補地へ移る
 - **正体発覚後**：元の陣営（内通者なら警察、密告者なら泥棒）からも捕まえて牢屋へ送れる
 - **スパイ自身は捕まえる側に回れない**（捜索も不可。正体を隠しているため）
 
@@ -277,19 +323,24 @@ www/
   src/main.js           UI配線・入力・設定の保存・モーダル・ゲームループ
 test/core.test.js       既存ルールのユニットテスト（26本）
 test/build2.test.js     Build 2のユニットテスト（14本：茂み5秒・捜索・ステージ・音・言語）
+test/build7.test.js     Build 7のユニットテスト（レーダー/タグ拡大・救出双方3秒・30秒のお宝移動・AIのバタつき・ワークフロー）
 test/build6.test.js     Build 6のユニットテスト（音の時計停止・確保距離と再判定・2秒クールタイム・役ヒント・勝利条件の穴・ワークフロー）
 test/build5.test.js     Build 5のユニットテスト（音の復帰・タグ拡大・救出後の振動バグ・5秒ルール・10秒拘束・ワークフロー）
 test/build4.test.js     Build 4のユニットテスト（人数・お宝数・移動・救出・アラート・スパイルール・文言・ワークフロー）
 test/build3.test.js     Build 3のユニットテスト（呼び名・拘束→寝返り・牢屋/HUD・アイコン・ワークフロー）
 tools/serve.mjs         依存なし静的サーバー
 tools/shot.mjs          ヘッドレスChromiumでスクリーンショット撮影（タイトル・街・キャラ・隠れ・捜索）
-tools/interaction-test.mjs  ブラウザ操作の自動確認（モーダル・設定・隠れ・捜索・言語・リザルト）
+tools/interaction-test.mjs  ブラウザ操作の自動確認（モーダル・設定・隠れ・捜索・言語・リザルト・Build 7 の見た目）
+tools/b7-check.mjs       Build 7 の見た目と重なりの実ブラウザ確認（レーダー・キャラ・お宝移動の案内）
+tools/ai-steadiness.mjs  CPU のバタつきを数値で測る（反転・往復・固まり）
+tools/ai-flip-trace.mjs  AI の反転現場を1件ずつ見る調査用
 tools/portrait.mjs      iPhone縦持ち(390×844)のレイアウト確認
 tools/make-icons.mjs    旧アイコン/スプラッシュの生成（Build 2まで）
 tools/set-app-icon.py   決定版アイコン（assets/dorokei-appicon-1024.png）をアセットカタログへ配置
 ios/                    Capacitor iOS プロジェクト（Xcode）
 docs/privacy.md         プライバシーポリシー本文
-docs/ios-testflight-build6.yml  Build 6 のワークフロー（Safariで .github/workflows/ へ上書きする用）
+docs/ios-testflight-build7.yml  Build 7 のワークフロー（pbxproj からビルド番号を自動で読む・Safariで上書きする用）
+docs/ios-testflight-build6.yml  Build 6 のワークフロー（履歴）
 docs/ios-testflight-build5.yml  Build 5 のワークフロー（履歴）
 docs/ios-testflight-build4.yml  Build 4 のワークフロー（履歴）
 docs/ios-testflight-build2.yml  Build 2 のワークフロー（履歴）
@@ -297,7 +348,10 @@ docs/ios-testflight-build2.yml  Build 2 のワークフロー（履歴）
 
 ## テスト結果
 
-`npm test` → **125 / 125 pass**
+`npm test` → **145 / 145 pass**
+Build 7 の見た目 `node tools/b7-check.mjs` → **すべて確認できました**（レーダー176/160/156px・キャラ×1.16・タグ拡大・
+30秒のお宝移動と案内・HUD/レーダー/案内の重なりなし・ページエラーなし）
+CPU のバタつき `node tools/ai-steadiness.mjs` → 反転 12.5回/分・往復 4.7回/分（Build 6 は 68.4／52.0）
 ブラウザ操作 `node tools/interaction-test.mjs` → **INTERACTION OK**（役カード・MENU・10秒拘束→寝返り・
 牢屋カメラ・縦横レイアウト・Build 5 の音復帰／タグ拡大／救出後5秒／戻し5秒・Build 6 の役ヒント ON/OFF／
 2.0m での確保／スパイだけ残った時の決着／時計停止からの作り直しも自動確認）
@@ -345,7 +399,7 @@ CPU 8人の通し対戦（6シードで両陣営の勝ちが発生）・再現�
 |---|---|
 | Bundle ID | `jp.signlink.Dorokei` |
 | アプリ名 | `DOROKEI` |
-| バージョン | `1.0.0`（**Build 6**） |
+| バージョン | `1.0.0`（**Build 7**） |
 | 対応 | iOS 15.0 以上 / iPhone・iPad / 縦横対応 / ステータスバー非表示 |
 | 暗号化 | `ITSAppUsesNonExemptEncryption = false`（輸出コンプライアンスの質問をスキップ） |
 
@@ -354,20 +408,21 @@ npx cap sync ios     # www → ios/App/App/public を更新（要 Node 22）
 npx cap open ios     # Xcode で開く（Macのみ）
 ```
 
-### TestFlight 配信（Build 6）
+### TestFlight 配信（Build 7）
 
-Build 番号は `6` に更新済みですが、ワークフロー本体の `BUILD_NUMBER` も `6` にする必要があります。
-GitHub連携の権限ではワークフローファイルを更新できないため、Build 1 と同じく Safari で貼り付けます。
+Build 番号は `7` に更新済みです。Build 7 のワークフローは **pbxproj の `CURRENT_PROJECT_VERSION` を
+そのまま読み取る**ので、ファイル内にビルド番号を書く必要はありません（次回以降は pbxproj を上げるだけ）。
+GitHub連携の権限ではワークフローファイルを更新できないため、今回も Build 1 と同じく Safari で貼り付けます。
 
-1. Safari で `docs/ios-testflight-build6.yml` を開き、全文をコピー
+1. Safari で `docs/ios-testflight-build7.yml` を開き、全文をコピー
 2. GitHub の `signlinkjp/dorokei-game` → `.github/workflows/ios-testflight-build1.yml` → 鉛筆（Edit）
    → 全文を置き換えて Commit
 3. Actions →「**DOROKEI iOS TestFlight**」→ Run workflow
    - `confirm_bundle_id` = `jp.signlink.Dorokei`
    - `upload_to_testflight` = **true**
 
-貼り付けるまでは、既存ワークフローの preflight が「`CURRENT_PROJECT_VERSION = 6`」と古い番号の
-不一致で止まるので、古いビルド番号が TestFlight に出ることはありません。
+貼り付けるまでは、既存ワークフローの preflight が古い番号との不一致で止まるので、
+古いビルド番号が TestFlight に出ることはありません。
 Apple 側の準備（Bundle ID・App Store Connect のアプリ・GitHub Secrets）は Build 1 で完了済みです。
 
 ## 設計メモ / 次の一手

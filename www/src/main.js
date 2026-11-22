@@ -67,6 +67,7 @@ const ui = {
   hideFill: $('hideFill'),
   spyNote: $('spyNote'),
   hiddenNote: $('hiddenNote'),
+  treasureNotice: $('treasureNotice'),
   stick: $('stick'),
   knob: $('stickKnob'),
   actionBtn: $('actionBtn'),
@@ -184,10 +185,38 @@ let mode = 'title'; // title | playing | ended
 let shownEvents = 0;
 let eventTimer = 0;
 let defectNotice = 0; // 寝返り直後のチップ表示（秒）
+let treasureNoticeT = 0; // Build 7: 「お宝が移動した」案内の残り表示秒数
 let paused = false; // MENU を開いている間はゲームを止める
 let frozen = false; // ?chars=1 のキャラ撮影用に時計を止める
 
-// ---- タイトル背景用のデモシーン -------------------------------------------
+// ---- Build 7: まだ盗まれていないお宝の移動案内 -------------------------
+// 30秒ごとに core がお宝を移し、'relocate' イベントを出す。
+// 画面中央を塞がないよう、案内は左端の note-rail に金色の帯で出す（3.5秒で消える）。
+function showTreasureNotice(e) {
+  if (!ui.treasureNotice || !game) return;
+  const spots = MAP.treasureSpots;
+  const moved = (e.moves || [])[0];
+  const spot = moved ? spots[moved.to] : null;
+  const name = spot ? (lang() === 'ja' ? spot.name : spot.nameEn || spot.name) : '';
+  const left = game.treasures.filter((t) => t.state === 'vault').length;
+  const many = (e.count || 1) > 1;
+  // 1個の時は移動先の地名を、まとめて動いた時は個数だけを出す（短く1行に収める）
+  let text = many
+    ? lang() === 'ja'
+      ? `💎 お宝${e.count}個が移動（残り${left}個）`
+      : `💎 ${e.count} treasures moved (${left} left)`
+    : t('note.treasureMove', lang()).replace('{name}', name).replace('{n}', String(left));
+  ui.treasureNotice.textContent = text;
+  ui.treasureNotice.classList.remove('hidden');
+  treasureNoticeT = 3.5;
+}
+
+function tickTreasureNotice(dt) {
+  if (treasureNoticeT <= 0) return;
+  treasureNoticeT = Math.max(0, treasureNoticeT - dt);
+  if (treasureNoticeT === 0) ui.treasureNotice?.classList.add('hidden');
+}
+
 const showcase = new Game({ seed: 12, autoplay: true });
 showcase.stepSeconds(24);
 world.setGame(showcase);
@@ -548,6 +577,9 @@ function startGame(opts = {}) {
   shownEvents = 0;
   ui.eventFeed.innerHTML = '';
   defectNotice = 0;
+  // Build 7: 前の試合のお宝移動の案内を残さない
+  treasureNoticeT = 0;
+  ui.treasureNotice?.classList.add('hidden');
   frozen = false;
 
   const p = game.player;
@@ -919,6 +951,8 @@ function updateHud(dt) {
       div.className = `ev ${e.type}`;
       div.textContent = e.label;
       ui.eventFeed.appendChild(div);
+      // Build 7: お宝が移動したら、左端に短い案内を出す（画面中央は空けたまま）
+      if (e.type === 'relocate') showTreasureNotice(e);
       const sfx = pickSfx(e, game.player?.team);
       if (sfx) audio.play(sfx);
       // 自分が発覚・寝返りしたらカードを即切り替える
@@ -937,6 +971,7 @@ function updateHud(dt) {
   }
   eventTimer += dt;
   if (eventTimer > 0.6) eventTimer = 0;
+  tickTreasureNotice(dt);
 
   if (game.phase === 'ended' && mode === 'playing') endGame();
 }

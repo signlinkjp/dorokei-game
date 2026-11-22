@@ -114,7 +114,6 @@ export const CFG = Object.freeze({
   bushDodge: 4.5, // 泥棒が茂みへ逃げ込む距離
   // ---- Build 4 ----
   touchRescueRange: 1.6, // 捕まっていない泥棒が牢屋の仲間にタッチして救出できる距離
-  touchRescueCd: 1.4, // タッチ救出の連鎖を防ぐクールタイム（誤作動防止）
   stuckAfter: 0.35, // この秒数ぶん進めていなければ「引っかかった」とみなして回り込む
   detourTime: 1.0, // 回り込みを続ける秒数
   spyClearRange: 9.0, // 人狼警察が牢屋へ向かうのは、この距離に警官がいない時だけ
@@ -124,10 +123,20 @@ export const CFG = Object.freeze({
   rescueImmunity: 2.5, // 救出された泥棒が再確保されない秒数（トモアキさん指定）
   rescueBoost: 1.2, // 救出直後のちょい加速
   rescueBoostTime: 1.5, // 加速が続く秒数
-  rescueTouchCd: 5, // Build 5: 救出された側が次に仲間を助けられるのは逃走から5秒後（トモアキさん指定）
+  // Build 7: 救出のクールダウンは「救出した側」も「救出された側」も同じ3秒（トモアキさん指定）。
+  //   Build 5 の 5秒（された側）／1.4秒（した側）を1本にまとめ、CPU の泥棒も同じ規則で動く。
+  rescueActionCooldown: 3.0, // 次に仲間を救出できるまでの秒数（双方）
   fleeHold: 1.4, // Build 5: 一度逃げ始めたらこの秒数は逃げ続ける（境目での振動を止める）
   fleeRelease: 3.0, // Build 5: 逃げ続ける間は警官をこの距離まで警戒する（4.5 + 3.0 = 7.5m）
   spyAlertRange: 14, // 相手陣営がこの距離に入ったら「⚠ 接近！」を出す（発覚距離7.5より手前）
+  // ---- Build 7 ----
+  treasureRelocateEvery: 30, // まだ盗まれていないお宝を案内＆移動させる間隔（秒）
+  treasureSafeRange: 14, // 移動先はこの距離に警官がいない場所を選ぶ（待ち伏せ・キャンピング防止）
+  treasureGuardRange: 10, // 警官がこの距離にいるお宝は狙わない（近づく→逃げるの往復防止）
+  chaseHold: 1.2, // 警察が同じ泥棒を追い続ける最短秒数（ターゲット切替の振動防止）
+  chaseRelease: 3.0, // 追跡中は視界（copVision）から外れてもこの距離まで追う
+  dashHold: 0.5, // ダッシュの入切が境目で細かく震えないよう、この秒数は状態を保つ
+  pathKeep: 0.45, // A*経路に乗ったら、直線が見通せてもこの秒数は経路を辿る（経路↔直線の振動防止）
   // ---- Build 4: 参加人数 ----
   playerOptions: [4, 5, 6, 7, 8, 9, 10], // 設定で選べる参加人数（最大10名）
   minPlayers: 4,
@@ -251,17 +260,18 @@ export const JAIL_SLOTS = [
 ];
 
 // お宝の候補スポット（この中から 5 箇所をランダムに選ぶ）
+// Build 7: 30秒ごとの「お宝が移動した」案内に地名を出すため、英語名も持たせる。
 const TREASURE_SPOTS = [
-  { x: -62, z: -53, name: '銀行前' },
-  { x: -56, z: -72, name: '銀行裏口' },
-  { x: 62, z: -53, name: '宝石店前' },
-  { x: 52, z: -52, name: '宝石店西' },
-  { x: -22, z: -14, name: '駅前広場' },
-  { x: 62, z: -30, name: '美術館前' },
-  { x: -62, z: -20, name: '住宅街の路地' },
-  { x: 22, z: 62, name: '商店街裏' },
-  { x: -32, z: 22, name: '公園' },
-  { x: 10, z: -52, name: '倉庫前' },
+  { x: -62, z: -53, name: '銀行前', nameEn: 'the Bank' },
+  { x: -56, z: -72, name: '銀行裏口', nameEn: 'the Bank back door' },
+  { x: 62, z: -53, name: '宝石店前', nameEn: 'the Jewelry shop' },
+  { x: 52, z: -52, name: '宝石店西', nameEn: 'west of the Jewelry shop' },
+  { x: -22, z: -14, name: '駅前広場', nameEn: 'the Station plaza' },
+  { x: 62, z: -30, name: '美術館前', nameEn: 'the Museum' },
+  { x: -62, z: -20, name: '住宅街の路地', nameEn: 'the residential alley' },
+  { x: 22, z: 62, name: '商店街裏', nameEn: 'behind the Shopping street' },
+  { x: -32, z: 22, name: '公園', nameEn: 'the Park' },
+  { x: 10, z: -52, name: '倉庫前', nameEn: 'the Depot' },
 ];
 
 // 茂み（隠れられる場所）
@@ -668,6 +678,12 @@ export class Game {
     this.reason = '';
     this.t = 0;
     this.time = this.cfg.duration;
+    // Build 7: 牢屋の前に警官が張っているか（13m で ON / 16m で OFF のヒステリシス）
+    this.jailGuard = false;
+    // Build 7: タッチ救出の担当者（牢屋に一番近い泥棒1人）
+    this.rescuerId = null;
+    // Build 7: 盗まれていないお宝の案内＆移動までの残り秒数
+    this.relocateT = 0;
     this.events = [];
     this.pings = [];
     this.effects = []; // 捜索の波紋などの見た目用エフェクト
@@ -683,6 +699,7 @@ export class Game {
       searches: 0,
       defections: 0,
       touchRescues: 0,
+      relocations: 0, // Build 7: お宝を移動した回数
     };
     this.input = { x: 0, z: 0, action: false };
 
@@ -756,6 +773,18 @@ export class Game {
           spyGoal: 'roam', // 人狼警察の狙い（unlock / cover / roam）
           spyHold: 0, // その狙いを持ち続ける残り秒数
           spyCover: null, // 警官から離れた持ち場
+          // ---- Build 7（AI のバタつき対策）----
+          chaseId: -1, // 警察が追っている相手（毎フレーム入れ替えない）
+          chaseT: 0, // その相手を追い続ける残り秒数
+          dashT: 0, // ダッシュ状態を保つ残り秒数
+          fleeX: null, // 逃げている間に覚えておく相手の位置（境目での往復防止）
+          fleeZ: null,
+          leaderId: -1, // 潜入捜査官がついていく泥棒（毎フレーム入れ替えない）
+          following: false, // 潜入捜査官が仲間についていく状態（2.6〜4m の遊び幅）
+          rescueGo: false, // 泥棒が「今は仲間を助けに行く」状態（境目での反転防止）
+          rescueRest: 0, // 助けた直後に牢屋へ引き返さないための待ち時間（Build 7）
+          fleeId: null, // 逃げている相手の警官（毎フレーム入れ替えない）
+          detourSide: 0, // 回り込む方向（左右）を覚えて同じ側から抜ける
         },
       };
       // 開始位置が建物にめり込んでいたら押し出す
@@ -1038,9 +1067,9 @@ export class Game {
     target.stuckT = 0;
     target.ai.hideFor = 0;
     target.ai.fleeT = 0;
-    // Build 5: 助けられた側の泥棒は、自分の逃走から5秒たつまで次の仲間を助けられない
+    // Build 7: 救けられた側も、逃げたところから3秒は次の仲間を救出できない
     // （タッチ救出も牢屋前の長押し救出も同じクールタイムで止める）
-    target.touchCd = Math.max(target.touchCd || 0, this.cfg.rescueTouchCd);
+    target.touchCd = Math.max(target.touchCd || 0, this.cfg.rescueActionCooldown);
     target.x = MAP.jailDoor.x + (this.rng() - 0.5) * 2;
     target.z = MAP.jailDoor.z - 1.8;
     if (cause === 'touch') {
@@ -1069,6 +1098,18 @@ export class Game {
       });
     }
     return target;
+  }
+
+  /**
+   * Build 7: 仲間の泥棒を今救出できる状態か。
+   * 「救出した側」も「救出された側」も cfg.rescueActionCooldown（3秒）の間は救出できない。
+   * 長押し救出・タッチ救出・CPU の判断はすべてここを通すので、CPU の泥棒も同じ規則になる。
+   */
+  canRescue(agent) {
+    if (this.phase !== 'playing') return false;
+    if (!agent || agent.state !== 'free' || agent.hidden) return false;
+    if (agent.role !== ROLE.THIEF) return false;
+    return agent.touchCd <= 0;
   }
 
   /**
@@ -1301,6 +1342,66 @@ export class Game {
     return p;
   }
 
+  /**
+   * Build 7: お宝の案内＆移動（cfg.treasureRelocateEvery 秒ごと）。
+   * まだ盗まれていない（state === 'vault'）お宝だけを、別の候補地点へ移す。
+   *  - 持たれている（carried）／ゲートに運ばれた（secured）お宝には触らない
+   *  - 移動先は他のお宝が使っていない場所。警官が cfg.treasureSafeRange（14m）以内に
+   *    いる場所は避ける（待ち伏せ・キャンピングの対策）。全滅なら一番遠い場所を選ぶ。
+   * 戻り値は動いたお宝の [{ id, from, to, toName }]。
+   */
+  relocateVaultTreasures() {
+    const vault = this.treasures.filter((t) => t.state === 'vault');
+    if (!vault.length) return [];
+    const cops = this.agents.filter(
+      (a) => a.looks === 'cop' && a.state === 'free' && !a.isSpy,
+    );
+    const used = new Set(vault.map((t) => t.spot));
+    const moved = [];
+    for (const t of vault) {
+      const cands = [];
+      for (let i = 0; i < this.treasureSpots.length; i++) {
+        if (i === t.spot || used.has(i)) continue;
+        const p = this.treasureSpots[i];
+        let minCop = Infinity;
+        for (const c of cops) minCop = Math.min(minCop, Math.hypot(c.x - p.x, c.z - p.z));
+        cands.push({ i, p, minCop });
+      }
+      if (!cands.length) continue;
+      const safe = cands.filter((c) => c.minCop >= this.cfg.treasureSafeRange);
+      // 安全な場所があればそこからランダムに。無ければ一番警官から遠い場所へ。
+      const pick = safe.length
+        ? safe[Math.floor(this.rng() * safe.length)]
+        : cands.reduce((m, c) => (c.minCop > m.minCop ? c : m), cands[0]);
+      const from = t.spot;
+      used.add(pick.i);
+      t.spot = pick.i;
+      t.x = pick.p.x;
+      t.z = pick.p.z;
+      moved.push({ id: t.id, from, to: pick.i, toName: pick.p.name, toNameEn: pick.p.nameEn });
+    }
+    if (moved.length) {
+      this.stats.relocations++;
+      this.pushEvent({
+        type: 'relocate',
+        count: moved.length,
+        moves: moved.map((m) => ({ id: m.id, to: m.to, name: m.toName, nameEn: m.toNameEn })),
+        label: `💎 お宝${moved.length}個が別の場所へ移動した（${Math.round(this.cfg.treasureRelocateEvery)}秒ごと）`,
+      });
+    }
+    return moved;
+  }
+
+  /** Build 7: お宝の移動タイマー（毎フレーム呼ぶ） */
+  tickTreasureRelocate(dt) {
+    if (!(this.cfg.treasureRelocateEvery > 0)) return;
+    this.relocateT += dt;
+    while (this.relocateT >= this.cfg.treasureRelocateEvery) {
+      this.relocateT -= this.cfg.treasureRelocateEvery;
+      this.relocateVaultTreasures();
+    }
+  }
+
   treasuresSpotsFree(occupied, exclude) {
     const out = [];
     for (let i = 0; i < this.treasureSpots.length; i++) {
@@ -1374,12 +1475,15 @@ export class Game {
     }
     this.t += dt;
     this.time = Math.max(0, this.time - dt);
+    this.updateJailGuard();
     for (const a of this.agents) this.tickAgent(a, dt);
     // Build 4: キャラ同士が同じ位置に重なって「1人に見える」のを防ぐ
     this.separateAgents();
     // Build 6: 押し合いのあとにもう一度だけ確保判定をする。
     // （移動→押し合いの途中で距離が広がり、触れているのに捕まらないフレームがあった）
     this.resolveArrests();
+    // Build 7: 30秒ごとに、まだ盗まれていないお宝を案内して別の安全な場所へ移す
+    this.tickTreasureRelocate(dt);
     this.updatePings(dt);
     this.updateEffects(dt);
     this.checkWin();
@@ -1388,6 +1492,22 @@ export class Game {
   stepSeconds(sec, dt = 1 / 60) {
     const n = Math.ceil(sec / dt);
     for (let i = 0; i < n && this.phase === 'playing'; i++) this.step(dt);
+  }
+
+  /**
+   * Build 7: 牢屋の前に警官が張っているかを、境目で震えないように判定する。
+   * 13m 以内に警官が入ったら「張り込み中」、16m より遠ざかったら解く。
+   * 毎フレーム真偽が入れ替わると、泥棒が「牢屋へ救出↔お宝へ」を往復してしまう。
+   */
+  updateJailGuard() {
+    const near = this.nearest(
+      MAP.jailDoor,
+      (o) => o.looks === 'cop' && o.state === 'free' && !o.exposed,
+      30,
+    );
+    const d = near.agent ? near.dist : Infinity;
+    if (d < 13) this.jailGuard = true;
+    else if (d > 16) this.jailGuard = false;
   }
 
   tickAgent(a, dt) {
@@ -1414,9 +1534,16 @@ export class Game {
     a.searchCd = Math.max(0, a.searchCd - dt);
     a.touchCd = Math.max(0, a.touchCd - dt);
     a.escapeT = Math.max(0, a.escapeT - dt);
+    // Build 7: 逃げ続ける残り秒数をここで減らす（泥棒と潜入捜査官の両方が使う）
+    a.ai.fleeT = Math.max(0, (a.ai.fleeT || 0) - dt);
+    if (a.ai.fleeT <= 0) {
+      a.ai.fleeX = null;
+      a.ai.fleeZ = null;
+    }
     if (a.detour) a.detour.t -= dt;
     a.ai.hideCd = Math.max(0, a.ai.hideCd - dt);
     a.ai.returnCd = Math.max(0, (a.ai.returnCd || 0) - dt);
+    a.ai.rescueRest = Math.max(0, (a.ai.rescueRest || 0) - dt);
     a.pathAge += dt;
 
     // 隠れ続けられるのは最大 cfg.hideMax 秒
@@ -1484,7 +1611,8 @@ export class Game {
     if (a.carrying != null && isInZone(a, MAP.gate)) this.deliver(a);
 
     // Build 4: まだ捕まっていない泥棒は、牢屋の仲間にタッチすると2人とも逃げられる
-    if (a.touchCd <= 0 && a.role === ROLE.THIEF && a.state === 'free' && !a.hidden) {
+    // Build 7: 救出した側・された側とも、3秒のクールダウン中は次の救出ができない
+    if (this.canRescue(a)) {
       const mate = this.nearest(
         a,
         (o) => o.state === 'jailed' && o.team === 'thief',
@@ -1513,12 +1641,15 @@ export class Game {
           a.unlockCd = this.cfg.unlockCooldown;
           this.freeOne('unlock', a);
         }
-      } else if (a.role === ROLE.THIEF && a.touchCd <= 0) {
+      } else if (a.role === ROLE.THIEF && this.canRescue(a)) {
         acting = true;
         a.actionT += dt;
         if (a.actionT >= this.cfg.actionTime) {
           a.actionT = 0;
-          this.freeOne('rescue', a);
+          if (this.freeOne('rescue', a)) {
+            a.touchCd = this.cfg.rescueActionCooldown;
+            a.ai.rescueRest = 5; // 助けた直後は牢屋に戻らず、お宝へ向かう（Build 7）
+          }
         }
       }
     }
@@ -1651,7 +1782,10 @@ export class Game {
     return this.nav.cellCenter(free.cx, free.cz);
   }
 
-  /** 引っかかった時に、壁を回り込むための一時的な目標点 */
+  /**
+   * Build 7: 引っかかった時の回り込み点。前回回り込んだ側（左右）を覚えておき、
+   * 毎回左右が入れ替わって「壁の前を行ったり来たり」するのを防ぐ。
+   */
   detourPoint(a, target) {
     if (!target || !this.nav) return null;
     const ang = Math.atan2(target.z - a.z, target.x - a.x);
@@ -1659,13 +1793,17 @@ export class Game {
     const maxX = MAP.bounds.maxX - 2;
     const minZ = MAP.bounds.minZ + 2;
     const maxZ = MAP.bounds.maxZ - 2;
+    const right = [Math.PI / 2, (Math.PI * 3) / 4, Math.PI];
+    const left = [-Math.PI / 2, (-Math.PI * 3) / 4, Math.PI];
+    const side = a.ai?.detourSide || 0;
+    const order = side > 0 ? [...right, ...left] : side < 0 ? [...left, ...right] : [...right, ...left];
     const cands = [];
-    for (const off of [Math.PI / 2, -Math.PI / 2, (Math.PI * 3) / 4, (-Math.PI * 3) / 4, Math.PI]) {
+    for (const off of order) {
       for (const r of [1.6, 3.0, 4.6]) {
         const x = clamp(a.x + Math.cos(ang + off) * r, minX, maxX);
         const z = clamp(a.z + Math.sin(ang + off) * r, minZ, maxZ);
         if (this.nav.solidAt(x, z, this.cfg.radius + 0.3)) continue;
-        cands.push({ x, z });
+        cands.push({ x, z, side: off > 0 ? 1 : -1 });
       }
     }
     // 見通しの良い点を優先。なければ「立てる点」でもいいので使う（正面固定からの脱出を優先）
@@ -1717,18 +1855,32 @@ export class Game {
     }
   }
 
-  /** タッチ救出に向かうのは、牢屋に一番近い泥棒1人だけ（大勢で押し合って固まらないため） */
+  /** タッチ救出に向かうのは、牢屋に一番近い泥棒1人だけ（大勢で押し合って固まらないため）
+   * Build 7: 牢屋の前で2人が同じくらいの距離をうろうろすると「自分が行く」が
+   * 1フレームごとに入れ替わり、牢屋の前で震える。一度決めた担当は、
+   * 他の泥棒が 2m 以上近づくまで交代しない（ヒステリシス）。 */
   nearestRescuer(a) {
     const door = MAP.jailDoor;
-    let me = Infinity;
-    let other = Infinity;
+    const usable = (o) =>
+      o && o.state === 'free' && o.role === ROLE.THIEF && !o.hidden && o.touchCd <= 0;
+    const cur = this.rescuerId != null ? this.agents.find((o) => o.id === this.rescuerId) : null;
+    let best = null;
+    let bd = Infinity;
     for (const o of this.agents) {
-      if (o.state !== 'free' || o.role !== ROLE.THIEF) continue;
+      if (!usable(o)) continue;
       const d = Math.hypot(o.x - door.x, o.z - door.z);
-      if (o === a) me = d;
-      else other = Math.min(other, d);
+      if (d < bd) {
+        bd = d;
+        best = o;
+      }
     }
-    return me < other + 0.01;
+    if (!best) {
+      this.rescuerId = null;
+      return false;
+    }
+    if (usable(cur) && Math.hypot(cur.x - door.x, cur.z - door.z) <= bd + 2.0) best = cur;
+    this.rescuerId = best.id;
+    return best === a;
   }
 
   /** すぐそばの牢屋の仲間（タッチ救出できる相手） */
@@ -1751,7 +1903,10 @@ export class Game {
     if (!this.nav.lineFree(rescuer.x, rescuer.z, target.x, target.z)) return false;
     const freed = this.freeOne('touch', rescuer, target);
     if (!freed) return false;
-    rescuer.touchCd = this.cfg.touchRescueCd;
+    // Build 7: 救出した側も3秒は次の仲間を救出できない（された側は freeOne で入る）
+    rescuer.touchCd = this.cfg.rescueActionCooldown;
+    // 助けた直後にまた牢屋へ引き返さない（お宝へ向かう。5秒後にまた考え直す）
+    rescuer.ai.rescueRest = 5;
     rescuer.immune = Math.max(rescuer.immune, this.cfg.freeImmunity);
     rescuer.escapeT = 1.2;
     this.stats.touchRescues++;
@@ -1797,6 +1952,7 @@ export class Game {
       const p = this.detourPoint(a, target);
       a.stuckT = 0;
       if (p) {
+        a.ai.detourSide = p.side;
         a.detour = { x: p.x, z: p.z, t: this.cfg.detourTime };
         a.path = null;
         const k = Math.hypot(p.x - a.x, p.z - a.z) || 1;
@@ -1814,8 +1970,11 @@ export class Game {
     const targetMoved =
       !a.pathTarget || Math.hypot(a.pathTarget.x - goal.x, a.pathTarget.z - goal.z) > 2.6;
     const stale = !a.path || a.pathAge > 1.4;
+    // Build 7: A*経路に乗った直後は、直線が見通せてもしばらく経路を辿る。
+    // （角の前で lineFree が真偽を細かく行き来し、直線↔経路で向きが振れていた）
+    const holdPath = !!a.path && a.pathAge < this.cfg.pathKeep && !targetMoved;
     const straight = this.nav.lineFree(a.x, a.z, goal.x, goal.z);
-    if (straight) {
+    if (straight && !holdPath) {
       a.path = null;
       a.pathTarget = { x: goal.x, z: goal.z };
       const d = Math.hypot(goal.x - a.x, goal.z - a.z) || 1;
@@ -1831,8 +1990,15 @@ export class Game {
       const d = Math.hypot(goal.x - a.x, goal.z - a.z) || 1;
       return { mx: (goal.x - a.x) / d, mz: (goal.z - a.z) / d };
     }
-    while (a.path.length > 1 && Math.hypot(a.path[0].x - a.x, a.path[0].z - a.z) < 0.9) {
-      a.path.shift();
+    // Build 7: 後ろに取り残された経路点を飛ばす（行って戻る往復の原因）。
+    while (a.path.length > 1) {
+      const wp0 = a.path[0];
+      const wp1 = a.path[1];
+      const d0 = Math.hypot(wp0.x - a.x, wp0.z - a.z);
+      const d1 = Math.hypot(wp1.x - a.x, wp1.z - a.z);
+      // 次の点の方が近い、または目的地より遠ざかる点なら捨てる
+      if (d0 < 0.9 || d1 < d0) a.path.shift();
+      else break;
     }
     const wp = a.path[0];
     const d = Math.hypot(wp.x - a.x, wp.z - a.z) || 1;
@@ -1849,11 +2015,15 @@ export class Game {
     let hidNow = false; // Build 5: このフレームで隠れたら、その場で動かず隠れる
 
     if (a.role === ROLE.COP) {
-      const seen = this.nearest(a, hostile, this.cfg.copVision);
+      // Build 7: 追う相手を1フレームごとに入れ替えない（同じ距離に泥棒が2人いると
+      // nearest が毎回入れ替わり、警官がその場で左右に揺れる）。
+      const seen = this.pickChaseTarget(a, this.nearest(a, hostile, this.cfg.copVision), dt);
       const ping = this.pings.find((p) => p.ttl > 0);
       if (seen.agent) {
         target = { x: seen.agent.x, z: seen.agent.z };
-        if (seen.dist < 7) act = true; // 追跡ダッシュ
+        // ダッシュの入切も境目（7m）で震えないよう、少しの間は状態を保つ
+        if (seen.dist < 7) a.ai.dashT = this.cfg.dashHold;
+        act = a.ai.dashT > 0; // 追跡ダッシュ
       } else if (ping && ping.target != null) {
         target = { x: ping.x, z: ping.z };
       } else {
@@ -1914,7 +2084,8 @@ export class Game {
       // Build 5: 一度逃げ始めたら少し遠くまで警戒して逃げ続ける。
       // 境目（4.5m）で「逃げる↔お宝へ向かう」が1フレームごとに入れ替わると、
       // 救出された泥棒がその場で左右に震えて固まる（トモアキさん報告のバグ）。
-      a.ai.fleeT = Math.max(0, (a.ai.fleeT || 0) - dt);
+      // Build 7: 逃げている間は相手が射程の外に出ても、最後に見た位置を脅威として使い続ける。
+      // （fleeRange を 9→12m に広げただけでは、12m の壁をまたぐ往復が毎秒起きていた）
       const fleeing = a.ai.fleeT > 0;
       const fleeRange = this.cfg.thiefDodge + (fleeing ? this.cfg.fleeRelease : 0);
       const copNear = this.nearest(
@@ -1922,23 +2093,50 @@ export class Game {
         (o) => o.looks === 'cop' && o.state === 'free' && !o.exposed && this.canSee(o, a),
         fleeRange,
       );
+      const threatAgent = this.pickThreat(a, copNear, fleeing);
+      const threat =
+        threatAgent ||
+        (fleeing && a.ai.fleeX != null ? { x: a.ai.fleeX, z: a.ai.fleeZ } : null);
+      if (threatAgent) {
+        a.ai.fleeX = threatAgent.x;
+        a.ai.fleeZ = threatAgent.z;
+      }
       const jailedList = this.agents.filter((o) => o.team === 'thief' && o.state === 'jailed');
       const jailed = jailedList.length;
-      // 牢屋の前に警官が張っていないか（タッチ救出に向かうかの判断）
-      const jailGuarded = this.agents.some(
-        (o) =>
-          o.looks === 'cop' &&
-          o.state === 'free' &&
-          !o.exposed &&
-          Math.hypot(o.x - MAP.jailDoor.x, o.z - MAP.jailDoor.z) < 13,
-      );
+      // 牢屋の前に警官が張っていないか（タッチ救出に向かうかの判断）。
+      // Build 7: 13m の境目で真偽が行き来すると「牢屋↔お宝」で反転するので、
+      // ゲーム全体で1つのヒステリシス付きフラグ（13m で ON / 16m で OFF）を使う。
+      const jailGuarded = !!this.jailGuard;
+      // Build 7: 「救出に向かう」判断も数秒キープする（警官との距離の境目での振動防止）
+      const nearCop = copNear.agent ? copNear.dist : Infinity;
+      if (
+        jailed === 0 ||
+        jailGuarded ||
+        !this.canRescue(a) ||
+        !this.nearestRescuer(a) ||
+        (a.ai.rescueRest || 0) > 0 ||
+        nearCop < 5
+      ) {
+        a.ai.rescueGo = false;
+      } else if (nearCop > 6) {
+        a.ai.rescueGo = true;
+      }
       if (a.carrying != null) {
         target = MAP.gate;
         act = false;
-      } else if (!a.hidden && a.ai.hideCd <= 0 && copNear.agent && (fleeing || copNear.dist < this.cfg.bushDodge)) {
+      } else if (
+        !a.hidden &&
+        a.ai.hideCd <= 0 &&
+        threat &&
+        (fleeing || (copNear.agent && copNear.dist < this.cfg.bushDodge))
+      ) {
         // 追われたら茂みへ飛び込む。Build 5: 一度逃げ始めたら fleeHold 秒は
         // 距離に関係なく逃げ続ける（距離の境目だけで判断すると振動する）
-        if (copNear.dist < this.cfg.bushDodge) a.ai.fleeT = this.cfg.fleeHold;
+        // Build 7: 警官がまだ射程内にいる間は逃げ続ける。
+        // （1.4秒で切り上げると、逃げた先からすぐにお宝へ戻ってまた逃げる「往復」になっていた）
+        if (copNear.agent && (copNear.dist < this.cfg.bushDodge || fleeing)) {
+          a.ai.fleeT = this.cfg.fleeHold;
+        }
         const b = this.bushAt(a, 9);
         if (b >= 0) {
           const bush = MAP.bushes[b];
@@ -1948,9 +2146,9 @@ export class Game {
             hidNow = true;
           }
         } else {
-          target = this.fleePoint(a, copNear.agent);
+          target = this.fleePoint(a, threat);
         }
-      } else if (jailed >= 1 && !copNear.agent && !jailGuarded && a.touchCd <= 0 && this.nearestRescuer(a)) {
+      } else if (jailed >= 1 && a.ai.rescueGo) {
         // Build 4: 牢屋の中まで入って、捕まった仲間にタッチで救出する
         // 助ける相手は「プレイヤー優先 → 先に捕まった順」
         const mate = this.pickJailTarget(jailedList);
@@ -1959,16 +2157,28 @@ export class Game {
         } else {
           target = MAP.jailDoor;
         }
-      } else if (jailed >= 2 && !copNear.agent) {
+      } else if (jailed >= 2 && nearCop > 6) {
         target = MAP.jailDoor;
         if (dist(a, MAP.jailDoor) < this.cfg.actionRange - 0.4) act = true;
       } else {
         const available = this.treasures.filter((t) => t.state === 'vault');
-        if (available.length) {
-          let best = available[0];
+        // Build 7: 警官が近くにいるお宝は狙わない。
+        // （狙うと 4.5m まで近づいて逃げる → また戻る、が 1〜2秒周期で繰り返され、
+        //   その場でバタバタ震えているように見えていた）
+        const unguarded = available.filter(
+          (t) =>
+            !this.nearest(
+              t,
+              (o) => o.looks === 'cop' && o.state === 'free' && !o.exposed,
+              this.cfg.treasureGuardRange,
+            ).agent,
+        );
+        const pool = unguarded.length ? unguarded : available;
+        if (pool.length && (unguarded.length || !copNear.agent)) {
+          let best = pool[0];
           let bd = Infinity;
-          for (const t of available) {
-            const d = Math.hypot(t.x - a.x, t.z - a.z) + (copNear.agent ? this.copPenalty(t, copNear.agent) : 0);
+          for (const t of pool) {
+            const d = Math.hypot(t.x - a.x, t.z - a.z);
             if (d < bd) {
               bd = d;
               best = t;
@@ -1979,7 +2189,10 @@ export class Game {
           target = MAP.jailDoor;
           if (dist(a, MAP.jailDoor) < this.cfg.actionRange - 0.4) act = true;
         } else {
-          target = this.patrolPoint(a);
+          // お宝が全部警官の近くにある時は、開くまで待つ（警官から離れた場所へ）
+          target = threat
+            ? this.fleePoint(a, threat)
+            : this.patrolPoint(a);
         }
       }
     } else if (a.role === ROLE.THIEF_SPY) {
@@ -1990,6 +2203,18 @@ export class Game {
       // プレイヤーが操作する時の5秒ルールはそのまま。
       const thieves = this.agents.filter((o) => o !== a && o.role === ROLE.THIEF && o.state === 'free');
       const copNear = this.nearest(a, (o) => o.looks === 'cop' && o.state === 'free', 6);
+      // Build 7: 逃げ始めたら fleeHold 秒は、相手が 6m の外へ出ても逃げ続ける。
+      // （6m の境目で「逃げる↔仲間についていく」が毎フレーム入れ替わり、その場で震えていた）
+      const spyFlee = a.ai.fleeT > 0;
+      const threatAgent = this.pickThreat(a, copNear, spyFlee);
+      if (threatAgent) {
+        a.ai.fleeT = this.cfg.fleeHold;
+        a.ai.fleeX = threatAgent.x;
+        a.ai.fleeZ = threatAgent.z;
+      }
+      const threat =
+        threatAgent ||
+        (a.ai.fleeT > 0 && a.ai.fleeX != null ? { x: a.ai.fleeX, z: a.ai.fleeZ } : null);
       const lastStretch = this.securedCount >= this.cfg.treasureRequired - 1;
       if (this.securedCount > 0 && lastStretch) {
         target = MAP.gate;
@@ -2003,12 +2228,21 @@ export class Game {
           act = true;
         }
       } else if (thieves.length) {
-        const leader = thieves.reduce((m, o) => (dist(a, o) < dist(a, m) ? o : m), thieves[0]);
-        target = { x: leader.x, z: leader.z };
+        // Build 7: 追いかける仲間を毎フレーム入れ替えない（同距離の2人の間で振れないように）
+        const prev = a.ai.leaderId >= 0 ? thieves.find((o) => o.id === a.ai.leaderId) : null;
+        const near = thieves.reduce((m, o) => (dist(a, o) < dist(a, m) ? o : m), thieves[0]);
+        const leader = prev && dist(a, prev) <= dist(a, near) * 1.6 ? prev : near;
+        a.ai.leaderId = leader.id;
+        // Build 7: 仲間にぴったり重なる位置を目指すと、追い越しては戻るを繰り返す（境目で震える）。
+        // 2.6m まで寄ったら止まり、4m 以上離れたらまた追う（遊び幅を持たせる）。
+        const leadDist = dist(a, leader);
+        a.ai.following =
+          leadDist > 4.0 ? true : leadDist < 2.6 ? false : !!a.ai.following;
+        target = a.ai.following ? { x: leader.x, z: leader.z } : { x: a.x, z: a.z };
       } else {
         target = this.patrolPoint(a);
       }
-      if (copNear.agent) {
+      if (threat) {
         // 警官から逃げるフリ（泥棒らしく見せる）
         const b = this.bushAt(a, 8);
         if (b >= 0 && a.ai.hideCd <= 0) {
@@ -2019,7 +2253,7 @@ export class Game {
             hidNow = true;
           }
         } else {
-          target = { x: a.x + (a.x - copNear.agent.x) * 2, z: a.z + (a.z - copNear.agent.z) * 2 };
+          target = { x: a.x + (a.x - threat.x) * 2, z: a.z + (a.z - threat.z) * 2 };
         }
       }
     }
@@ -2030,13 +2264,16 @@ export class Game {
     let mv = this.moveToward(a, target, dt);
     let dx = mv.mx;
     let dz = mv.mz;
-    // 同士との重なりを避ける
-    for (const o of this.agents) {
-      if (o === a || o.state !== 'free') continue;
-      const od = dist(a, o);
-      if (od > 0 && od < 1.1) {
-        dx += ((a.x - o.x) / od) * 0.45;
-        dz += ((a.z - o.z) / od) * 0.45;
+    // 同士との重なりを避ける（Build 7: 目的地に着いて動く気がないフレームでは押し合わない。
+    // 0 ベクトルに反発だけが乗ると、近くの仲間との位置関係で毎フレーム向きが反転して震える）
+    if (Math.hypot(dx, dz) > 0.05) {
+      for (const o of this.agents) {
+        if (o === a || o.state !== 'free') continue;
+        const od = dist(a, o);
+        if (od > 0 && od < 1.1) {
+          dx += ((a.x - o.x) / od) * 0.45;
+          dz += ((a.z - o.z) / od) * 0.45;
+        }
       }
     }
     const l = Math.hypot(dx, dz);
@@ -2047,10 +2284,58 @@ export class Game {
     return { mx: dx, mz: dz, act };
   }
 
-  /** お宝の周りに警官がいる場合は遠回りする */
-  copPenalty(t, cop) {
-    const d = Math.hypot(t.x - cop.x, t.z - cop.z);
-    return d < 14 ? 26 - d : 0;
+  /**
+   * Build 7: 警察が追う相手を決める（ターゲット切替の振動対策）。
+   *  - 一度選んだ相手は cfg.chaseHold（1.2秒）キープする（距離がほぼ同じ2人の間で毎フレーム入れ替わらない）
+   *  - 追跡中は視界（copVision）から外れても cfg.chaseRelease（3m）まで追い続ける
+   *  - 相手が牢屋に入った・無敵になった・遠すぎる時だけ手放す
+   */
+  pickChaseTarget(a, seen, dt) {
+    a.ai.chaseT = Math.max(0, (a.ai.chaseT || 0) - dt);
+    a.ai.dashT = Math.max(0, (a.ai.dashT || 0) - dt);
+    const cur = a.ai.chaseId >= 0 ? this.agents.find((o) => o.id === a.ai.chaseId) : null;
+    const curDist = cur ? dist(a, cur) : Infinity;
+    const keep =
+      cur &&
+      cur.state === 'free' &&
+      this.canArrest(a, cur) &&
+      this.canSee(a, cur) &&
+      curDist <= this.cfg.copVision + this.cfg.chaseRelease &&
+      (a.ai.chaseT > 0 || !seen.agent || curDist <= seen.dist + 1.5);
+    if (keep) return { agent: cur, dist: curDist };
+    if (seen.agent) {
+      if (a.ai.chaseId !== seen.agent.id) {
+        a.ai.chaseId = seen.agent.id;
+        a.ai.chaseT = this.cfg.chaseHold;
+      }
+      return seen;
+    }
+    a.ai.chaseId = -1;
+    return { agent: null, dist: Infinity };
+  }
+
+  /**
+   * Build 7: 逃げる相手（警官）を1フレームごとに入れ替えない。
+   * 2人の警官が同じくらいの距離にいると nearest が毎回入れ替わり、
+   * 逃げる向きが左↔右に反転して「その場でバタバタ」に見えていた。
+   * 覚えている警官が同じ程度に近ければ、そちらから逃げ続ける。
+   */
+  pickThreat(a, copNear, fleeing) {
+    let pick = copNear.agent;
+    if (pick && a.ai.fleeId != null && a.ai.fleeId !== pick.id) {
+      const prev = this.agents.find((o) => o.id === a.ai.fleeId);
+      if (
+        prev &&
+        prev.looks === 'cop' &&
+        prev.state === 'free' &&
+        dist(a, prev) <= copNear.dist + 2.0
+      ) {
+        pick = prev;
+      }
+    }
+    if (pick) a.ai.fleeId = pick.id;
+    else if (!fleeing) a.ai.fleeId = null;
+    return pick;
   }
 
   fleePoint(a, threat) {

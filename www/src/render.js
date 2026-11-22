@@ -2,6 +2,10 @@
 import * as THREE from '../vendor/three.module.js';
 import { MAP, ROLE, looksLike, JAIL_SLOTS } from './core.js';
 
+// Build 7: キャラクター本体と頭上の識別タグをそれぞれワンサイズ拡大（トモアキさん指定）。
+// 当たり判定（cfg.radius 0.62）はゲーム側の値なので、見た目だけを大きくしている。
+export const CHAR_SCALE = 1.16;
+
 const COL = {
   copBody: 0x2a55b8, // 紺に近い深い青のポリスユニフォーム
   copDark: 0x16264f, // 制帽・ズボンの濃紺
@@ -1422,6 +1426,8 @@ export class World {
 
     // ---- Build 4: 頭上の識別タグ（自分は YOU、仲間は A / B / C …） ----
     // Build 5: スマホでも読める大きさに拡大（プレイの邪魔をしない高さはそのまま）
+    // Build 7: もうワンサイズ拡大（1.26×0.63 / 0.84×0.42 → 1.36×0.68 / 0.92×0.46）。
+    //          グループの CHAR_SCALE も掛かるので、画面では約 1.25 倍に見える。
     const tagText = a.isPlayer ? 'YOU' : tagLetter(a.name);
     const tag = new THREE.Sprite(
       new THREE.SpriteMaterial({
@@ -1432,8 +1438,8 @@ export class World {
         depthTest: !a.isPlayer,
       }),
     );
-    tag.scale.set(a.isPlayer ? 1.26 : 0.84, a.isPlayer ? 0.63 : 0.42, 1);
-    tag.position.set(0, a.isPlayer ? 2.42 : 2.3, 0);
+    tag.scale.set(a.isPlayer ? 1.36 : 0.92, a.isPlayer ? 0.68 : 0.46, 1);
+    tag.position.set(0, a.isPlayer ? 2.38 : 2.26, 0);
     tag.renderOrder = 6;
     g.add(tag);
 
@@ -1559,7 +1565,12 @@ export class World {
       const g = this.chars.get(a.id);
       if (!g) continue;
       g.position.set(a.x, 0, a.z);
-      g.rotation.y = a.dir;
+      // Build 7: 進行方向の切り替わりを数フレームかけて回す。
+      // （a.dir は瞬間的に 180° 反ることがあり、そのまま入れるとキャラが"バッ"と反転して見えていた）
+      const wantDir = a.dir;
+      let dAng = wantDir - g.rotation.y;
+      dAng = Math.atan2(Math.sin(dAng), Math.cos(dAng));
+      g.rotation.y += dAng * Math.min(1, dt * 16);
       const parts = g.userData.parts;
       const swing = a.moving ? Math.sin(this.t * 11 + a.id) * 0.62 : 0;
       const bob = a.moving
@@ -1609,7 +1620,7 @@ export class World {
           tg.material.needsUpdate = true;
         }
       }
-      g.scale.setScalar(jailed ? 0.92 : 1);
+      g.scale.setScalar((jailed ? 0.92 : 1) * CHAR_SCALE);
 
       // 隠れている泥棒は、近くに来ないと見えない（プレイヤー自身は半透明）
       let opacity = 1;

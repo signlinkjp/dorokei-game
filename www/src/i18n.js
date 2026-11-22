@@ -48,6 +48,14 @@ export const STRINGS = {
     ja: '人狼警察は解錠、潜入捜査官はゲートのお宝を戻す。作業を見られると10秒拘束→相手陣営へ寝返り。',
     en: 'The Wolf Cop unlocks the jail; the Undercover Agent returns loot from the gate. Get seen working and you are held 10s, then defect.',
   },
+  // Build 7: 30秒ごとにお宝が移動した時の案内
+  'note.treasureMove': {
+    ja: '💎 まだ盗まれていないお宝が「{name}」へ移動した（残り{n}個）',
+    en: '💎 Unlooted treasure moved to {name} ({n} left)',
+    ko: '💎 아직 빼앗기지 않은 보물이 {name}로 이동했다 (남은 {n}개)',
+    'zh-Hans': '💎 未被偷走的宝物移到{name}（剩{n}个）',
+    'zh-Hant': '💎 未被偷走的寶物移到{name}（剩{n}個）',
+  },
   'time.3': { ja: '3分', en: '3 min', ko: '3분', 'zh-Hans': '3分钟', 'zh-Hant': '3分鐘' },
   'time.5': { ja: '5分', en: '5 min', ko: '5분', 'zh-Hans': '5分钟', 'zh-Hant': '5分鐘' },
   'time.7': { ja: '7分', en: '7 min', ko: '7분', 'zh-Hans': '7分钟', 'zh-Hant': '7分鐘' },
@@ -226,8 +234,8 @@ export const STRINGS = {
   'howto.goalCop': { ja: '警察の勝ち', en: 'Cops win' },
   'howto.rescue': { ja: '救出と戻し', en: 'Rescue & return' },
   'howto.rescueDesc': {
-    ja: '牢屋の仲間は、触れるか牢屋前の長押し（1.5秒）で助けられる。助けられた側は、自分の逃走から5秒たつまで次の仲間を助けられない。お宝を戻せるのは1個ごとに5秒後。',
-    en: 'Free a jailed teammate by touching them or holding at the jail door (1.5s). A rescued thief must wait 5 seconds after escaping before freeing anyone else. Loot can be returned once every 5 seconds.',
+    ja: '牢屋の仲間は、触れるか牢屋前の長押し（1.5秒）で助けられる。助けた側も助けられた側も、3秒間は次の救出ができない。お宝を戻せるのは1個ごとに5秒後。',
+    en: 'Free a jailed teammate by touching them or holding at the jail door (1.5s). After a rescue, both the rescuer and the freed thief must wait 3 seconds before rescuing again. Loot can be returned once every 5 seconds.',
   },
   'howto.goalCopDesc': {
     ja: '泥棒を全員確保する、または時間切れでお宝を1つでも守りきる。正体を隠したままのスパイ（逮捕できない相手）だけが残っても警察の勝ち。',

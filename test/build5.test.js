@@ -359,9 +359,10 @@ test('救出された泥棒の AI 状態（経路・回り込み・引っかか�
   assert.equal(thief.pathTarget, null, '古い経路目標が残っている');
 });
 
-// ---- 4. 救出された側は「逃走から5秒後」まで次の仲間を助けられない --------
-test('救出された泥棒は、逃走から5秒たつまで次の仲間を助けられない', () => {
-  assert.equal(CFG.rescueTouchCd, 5);
+// ---- 4. 救出された側はクールタイムが明けるまで次の仲間を助けられない --------
+// Build 7 で「された側5秒 / した側1.4秒」→「双方3秒」に変更（トモアキさん指定）。
+test('救出された泥棒は、3秒たつまで次の仲間を助けられない（Build 7）', () => {
+  assert.equal(CFG.rescueActionCooldown, 3);
   const g = new Game({ seed: 33, players: 8, playerRole: 'cop', playerSpy: 'never', spyMode: 'none' });
   const [a, b, c] = g.agents.filter((x) => x.role === ROLE.THIEF);
   park(g, [a, b, c]);
@@ -371,23 +372,23 @@ test('救出された泥棒は、逃走から5秒たつまで次の仲間を助�
   // 解錠で a を助ける
   g.freeOne('unlock', g.agents.find((x) => x.role === ROLE.COP));
   assert.equal(a.state, 'free');
-  assert.equal(a.touchCd, 5, '救出された側に5秒のクールタイムが入っていない');
+  assert.equal(a.touchCd, CFG.rescueActionCooldown, '救出された側に3秒のクールタイムが入っていない');
 
-  // a が b に触れても、5秒たつまでは救出できない
+  // a が b に触れても、3秒たつまでは救出できない
   a.x = b.x + 0.8;
   a.z = b.z;
   assert.equal(g.touchRescue(a, b), false, 'クールタイム中にタッチ救出できてしまう');
   assert.equal(b.state, 'jailed');
 
-  // 5秒たてば助けられる
-  g.stepSeconds(5.1);
+  // 3秒たてば助けられる
+  g.stepSeconds(CFG.rescueActionCooldown + 0.1);
   a.x = b.x + 0.8;
   a.z = b.z;
-  assert.equal(g.touchRescue(a, b), true, '5秒後もタッチ救出できない');
+  assert.equal(g.touchRescue(a, b), true, '3秒後もタッチ救出できない');
   assert.equal(b.state, 'free');
 });
 
-test('牢屋前の長押し救出も、助けられた側は5秒たつまで使えない', () => {
+test('牢屋前の長押し救出も、クールタイム中は使えない（Build 7: 3秒）', () => {
   const g = new Game({ seed: 34, players: 8, playerRole: 'thief', playerSpy: 'never', spyMode: 'none' });
   const player = g.player;
   assert.equal(player.role, ROLE.THIEF);
@@ -402,7 +403,7 @@ test('牢屋前の長押し救出も、助けられた側は5秒たつまで使�
   g.stepSeconds(2.2);
   assert.equal(mate.state, 'jailed', 'クールタイム中なのに長押し救出できてしまう');
   g.stepSeconds(4.0);
-  assert.equal(mate.state, 'free', '5秒後に長押し救出できない');
+  assert.equal(mate.state, 'free', 'クールタイムが明けても長押し救出できない');
 });
 
 // ---- 5. スパイ発覚後の拘束は 15秒 → 10秒 ----------------------------------
@@ -475,6 +476,7 @@ test('Build 5 のワークフロー定義（1行目がビルド名コメント�
   assert.match(yml, /dorokei-testflight-build5-evidence/);
   assert.match(yml, /detainTime: 10/);
   assert.match(yml, /returnCooldown: 5/);
+  // Build 5 のワークフローは当時の記録なので、当時の記述（rescueTouchCd: 5）をそのまま検査する
   assert.match(yml, /rescueTouchCd: 5/);
   assert.match(yml, /test -f test\/build5\.test\.js/);
   // 現在のビルド番号（project.pbxproj）は Build 6 のテストで見る

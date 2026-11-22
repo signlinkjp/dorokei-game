@@ -834,8 +834,12 @@ out.build5 = await page.evaluate(async () => {
     reverses,
   };
 
-  // 5) 拘束は10秒・お宝戻しは5秒
-  const cfg = { detainTime: g2.cfg.detainTime, returnCooldown: g2.cfg.returnCooldown, rescueTouchCd: g2.cfg.rescueTouchCd };
+  // 5) 拘束は10秒・お宝戻しは5秒・救出クールダウンは3秒（Build 7 で双方3秒）
+  const cfg = {
+    detainTime: g2.cfg.detainTime,
+    returnCooldown: g2.cfg.returnCooldown,
+    rescueCooldown: g2.cfg.rescueActionCooldown,
+  };
   return { stateBefore, stateAfter, rebuilt, running, tags, rescue, cfg };
 });
 check(out.build5.stateBefore === 'suspended', 'AudioContext を止められない');
@@ -847,12 +851,12 @@ check(out.build5.running === 'running', '2回目のプレイで AudioContext が
 check(out.build5.tags.me && out.build5.tags.me.w >= 1.2, `自分のタグが小さい (${JSON.stringify(out.build5.tags.me)})`);
 check(out.build5.tags.mate && out.build5.tags.mate.w >= 0.8, `仲間のタグが小さい (${JSON.stringify(out.build5.tags.mate)})`);
 check(out.build5.rescue.freed, '解錠で救出できない');
-check(out.build5.rescue.touchCd >= 4.5, `救出された側に5秒のクールタイムがない (${out.build5.rescue.touchCd})`);
+check(out.build5.rescue.touchCd >= 2.5, `救出された側に3秒のクールタイムがない (${out.build5.rescue.touchCd})`);
 check(out.build5.rescue.moved > 8, `救出された泥棒が動かない (${out.build5.rescue.moved}m)`);
 check(out.build5.rescue.reverses <= 6, `救出された泥棒が震えている (${out.build5.rescue.reverses})`);
 check(out.build5.cfg.detainTime === 10, `拘束が10秒でない (${out.build5.cfg.detainTime})`);
 check(out.build5.cfg.returnCooldown === 5, `お宝戻しのクールタイムが5秒でない (${out.build5.cfg.returnCooldown})`);
-check(out.build5.cfg.rescueTouchCd === 5, `救出後のクールタイムが5秒でない (${out.build5.cfg.rescueTouchCd})`);
+check(out.build5.cfg.rescueCooldown === 3, `救出後のクールタイムが3秒でない (${out.build5.cfg.rescueCooldown})`);
 await page.evaluate(() => window.__dorokei.freeze(false));
 
 // ---- Build 6: 役ヒント ON/OFF・確保の手触り・スパイだけ残った時の決着・音の時計 ---
@@ -954,8 +958,38 @@ check(out.build6.arrest.jailed && out.build6.arrest.gained === 1, '触れてい�
 check(Math.abs(out.build6.arrest.cooldown - 2) < 0.01, `確保クールタイムが2秒でない (${out.build6.arrest.cooldown})`);
 check(out.build6.win.phase === 'ended' && out.build6.win.winner === 'cops', 'スパイだけ残っても試合が終わらない');
 check(/スパイ/.test(out.build6.win.reason), `決着の理由が分からない (${out.build6.win.reason})`);
-check(/Build 6/.test(out.build6.versionLabel), `タイトルのビルド表記が Build 6 でない (${out.build6.versionLabel})`);
+check(/Build 7/.test(out.build6.versionLabel), `タイトルのビルド表記が Build 7 でない (${out.build6.versionLabel})`);
 check(out.build6.audioRebuilt && out.build6.ctxState === 'running', '時計が止まったままの音を作り直せない');
+await page.evaluate(() => window.__dorokei.freeze(false));
+
+// ---- Build 7: レーダー拡大・キャラとタグ拡大・30秒のお宝移動の案内 -------------
+out.build7 = await page.evaluate(async () => {
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  window.__dorokei.startGame({ playerRole: 'cop', playerSpy: 'never', spyMode: 'none', autoplay: true, seed: 8, duration: 600 });
+  const g = window.__dorokei.game;
+  g.stepSeconds(30.2); // 30秒ぶんを早送り（お宝の移動と案内）
+  await wait(320); // HUD の更新を待つ
+  const notice = document.getElementById('treasureNotice');
+  const canvas = document.getElementById('minimap').getBoundingClientRect();
+  const groups = [...window.__dorokei.world.chars.values()];
+  const anyTag = groups[0]?.userData?.tag;
+  return {
+    relocate: g.stats.relocations,
+    noticeText: notice.textContent,
+    noticeHidden: notice.classList.contains('hidden'),
+    noticeTop: Math.round(notice.getBoundingClientRect().top),
+    radarW: Math.round(canvas.width),
+    charScale: Math.max(...groups.map((c) => c.scale.x)),
+    tagScale: anyTag ? anyTag.scale.toArray() : null,
+    rescueCooldown: g.cfg.rescueActionCooldown,
+  };
+});
+check(out.build7.relocate >= 1, '30秒たってもお宝が移動しない');
+check(!out.build7.noticeHidden && /お宝/.test(out.build7.noticeText), `お宝移動の案内が出ない (${out.build7.noticeText})`);
+check(out.build7.radarW >= 150, `レーダーが小さい (${out.build7.radarW}px)`);
+check(out.build7.charScale >= 1.12, `キャラが拡大されていない (${out.build7.charScale})`);
+check(out.build7.tagScale && out.build7.tagScale[0] >= 0.9, `頭上タグが拡大されていない (${JSON.stringify(out.build7.tagScale)})`);
+check(out.build7.rescueCooldown === 3, `救出クールダウンが3秒でない (${out.build7.rescueCooldown})`);
 await page.evaluate(() => window.__dorokei.freeze(false));
 
 // ---- リザルト -------------------------------------------------------------
