@@ -213,6 +213,52 @@ const overlap = (a, b) =>
   await page.close();
 }
 
+// ---- 4. AI の移動の安定性（ブラウザ上で 40 秒回して反転を数える） ----------
+{
+  const page = await openPage({ width: 932, height: 430 });
+  await page.goto(`${base}?demo=1&seed=31&duration=600`, { waitUntil: 'load' });
+  await page.waitForTimeout(1500);
+  const run = await page.evaluate(() => {
+    const { game } = window.__dorokei;
+    window.__dorokei.freeze(true); // rAF のステップを止めて、自分で1フレームずつ回す
+    const hist = new Map();
+    let flips = 0;
+    let frames = 0;
+    for (let f = 0; f < 60 * 40 && game.phase === 'playing'; f++) {
+      const before = game.agents.map((a) => ({ a, x: a.x, z: a.z, state: a.state }));
+      game.step(1 / 60);
+      for (const b of before) {
+        const a = b.a;
+        const h = hist.get(a.id) || [];
+        if (b.state !== 'free' || a.state !== 'free' || a.hidden) {
+          hist.set(a.id, []);
+          continue;
+        }
+        frames++;
+        const moved = Math.hypot(a.x - b.x, a.z - b.z);
+        if (moved < 0.06) {
+          hist.set(a.id, []);
+          continue;
+        }
+        const dx = (a.x - b.x) / moved;
+        const dz = (a.z - b.z) / moved;
+        const prev = h[h.length - 1];
+        if (prev && prev.dx * dx + prev.dz * dz < -0.5) flips++;
+        h.push({ dx, dz });
+        while (h.length > 4) h.shift();
+        hist.set(a.id, h);
+      }
+    }
+    return { flips, frames, minutes: frames / 60 / 60, phase: game.phase };
+  });
+  const perMin = run.flips / Math.max(run.minutes, 1e-9);
+  console.log('AI 安定性:', JSON.stringify({ ...run, flipsPerMin: +perMin.toFixed(1) }));
+  check(run.frames > 60 * 30, `AI を十分に回せていない (${run.frames})`);
+  check(perMin < 22, `CPU の反転が多い (${perMin.toFixed(1)}/分)`);
+  await page.screenshot({ path: path.join(OUT_DIR, 'dorokei-b7-ai.png') });
+  await page.close();
+}
+
 console.log('\n=== ブラウザのエラー ===');
 console.log(logs.length ? logs.slice(0, 10).join('\n') : 'なし');
 check(logs.length === 0, 'ページエラーがない');

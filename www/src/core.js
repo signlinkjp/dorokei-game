@@ -782,6 +782,7 @@ export class Game {
           leaderId: -1, // 潜入捜査官がついていく泥棒（毎フレーム入れ替えない）
           following: false, // 潜入捜査官が仲間についていく状態（2.6〜4m の遊び幅）
           rescueGo: false, // 泥棒が「今は仲間を助けに行く」状態（境目での反転防止）
+          jailGo: false, // 牢屋前の長押し救出を狙う状態（境目での反転防止）
           rescueRest: 0, // 助けた直後に牢屋へ引き返さないための待ち時間（Build 7）
           fleeId: null, // 逃げている相手の警官（毎フレーム入れ替えない）
           detourSide: 0, // 回り込む方向（左右）を覚えて同じ側から抜ける
@@ -2121,6 +2122,9 @@ export class Game {
       } else if (nearCop > 6) {
         a.ai.rescueGo = true;
       }
+      // Build 7: 牢屋前で長押し救出を狙う判断も、警官との距離の境目（6m）で震えないようキープする
+      const wantJail = jailed >= 2 && nearCop > (a.ai.jailGo ? 5 : 8);
+      a.ai.jailGo = wantJail;
       if (a.carrying != null) {
         target = MAP.gate;
         act = false;
@@ -2157,7 +2161,7 @@ export class Game {
         } else {
           target = MAP.jailDoor;
         }
-      } else if (jailed >= 2 && nearCop > 6) {
+      } else if (wantJail) {
         target = MAP.jailDoor;
         if (dist(a, MAP.jailDoor) < this.cfg.actionRange - 0.4) act = true;
       } else {

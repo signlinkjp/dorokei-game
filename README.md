@@ -49,7 +49,7 @@ Capacitor の iOS シェル（`ios/`）でそのままアプリになります�
    - 引っかかった時の回り込みが **毎回左右入れ替わって壁の前を行き来**していた → 回り込む側を記憶。
    - 目的地に着いたキャラが **同士の押し合いだけで小刻みに震えていた** → 動く気がないフレームは反発を切る。
    検証（`tools/ai-steadiness.mjs`・8人×5シード×120秒の全員CPU）:
-   **反転 68.4→12.5回/分、その場での往復（バタつき）52.0→4.7回/分**。
+   **反転 68.4→10.6回/分、その場での往復（バタつき）52.0→2.7回/分**。
 6. **Build 7 として配信**：`CURRENT_PROJECT_VERSION = 7`（2箇所）、`www/index.html` の表記、
    `docs/ios-testflight-build7.yml`。ワークフローは **pbxproj からビルド番号を自動で読む**方式に変え、
    次回以降は pbxproj の番号を上げるだけで Safari の貼り替えが不要になった。
@@ -351,7 +351,7 @@ docs/ios-testflight-build2.yml  Build 2 のワークフロー（履歴）
 `npm test` → **145 / 145 pass**
 Build 7 の見た目 `node tools/b7-check.mjs` → **すべて確認できました**（レーダー176/160/156px・キャラ×1.16・タグ拡大・
 30秒のお宝移動と案内・HUD/レーダー/案内の重なりなし・ページエラーなし）
-CPU のバタつき `node tools/ai-steadiness.mjs` → 反転 12.5回/分・往復 4.7回/分（Build 6 は 68.4／52.0）
+CPU のバタつき `node tools/ai-steadiness.mjs` → 反転 10.6回/分・往復 2.7回/分（Build 6 は 68.4／52.0）
 ブラウザ操作 `node tools/interaction-test.mjs` → **INTERACTION OK**（役カード・MENU・10秒拘束→寝返り・
 牢屋カメラ・縦横レイアウト・Build 5 の音復帰／タグ拡大／救出後5秒／戻し5秒・Build 6 の役ヒント ON/OFF／
 2.0m での確保／スパイだけ残った時の決着／時計停止からの作り直しも自動確認）
