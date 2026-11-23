@@ -505,8 +505,9 @@ Build 番号は `9` に更新済みです。Build 9 のワークフローは **p
    - `confirm_bundle_id` = `jp.signlink.Dorokei`
    - `upload_to_testflight` = **true**
 
-貼り付けるまでは、既存ワークフローの preflight が古い番号との不一致で止まるので、
-古いビルド番号が TestFlight に出ることはありません。
+既存のワークフローもビルド番号は pbxproj から読むので、貼り替える前でも Build 9 として動きます。
+ただし同期後の確認が `Build 7` のまま（index.html の古いコメントに一致して通ってしまう）なので、
+この機会に Build 9 版へ貼り替えておくのがおすすめです。
 Apple 側の準備（Bundle ID・App Store Connect のアプリ・GitHub Secrets）は Build 1 で完了済みです。
 
 ## 設計メモ / 次の一手
