@@ -1,4 +1,4 @@
-# DOROKEI — ドロケー × 人狼（Build 8：DOROKEI PRO 4ステージ・歩道橋/2階・雪だるま変装・オープニング・操作モード）
+# DOROKEI — ドロケー × 人狼（Build 9：パトカーがロゴを運ぶオープニング）
 
 警官と泥棒の鬼ごっこ（ドロケー）に、人狼の「スパイ」を混ぜた 3D アクション。
 HTML/CSS/JS + Three.js（CDN 不使用・`www/vendor/three.module.js` に同梱）だけで動き、
@@ -8,6 +8,24 @@ Capacitor の iOS シェル（`ios/`）でそのままアプリになります�
 - **150m × 150m** の広い街（銀行・宝石店・美術館・公園・駅・商店街・駐車場・路地・警察署）
 - 右上に **ミニマップ（レーダー）**、左下バーチャルスティック、右下の文脈アクションボタン
 - お宝は **10箇所の候補から人数に応じて3〜5個** をランダム配置（捕まった時・戻された時は別の場所へ隠し戻し）
+
+## Build 9 で入ったもの（オープニングを刷新）
+
+1. **大きなパトカーが横断するオープニング**（`#splash`）：白黒ツートンのパトカー（SVG）が
+   赤青のパトランプを交互に光らせ、車輪を回しながら**画面の中央を右から左へ**横切る。
+   ヘッドライト・スピードの筋・足元の影つき。
+2. **パトカーがロゴを中央に置いていく**：`DOROKEI` のロゴはパトカーの後ろから少し遅れて入り、
+   車が中央を通過するころに**中央で止まって定位置に収まる**（車はそのまま左へ抜ける）。
+   置かれた瞬間に白いフラッシュが広がる。
+3. **アイコンと同じポップ3D文字**（`downloads/dorokei-icon-text3.png` に合わせた）：
+   白い文字＋**濃紺の太い輪郭と3Dの厚み**＋**黄色の外側リム／グロー**。
+   背景もアイコン風の放射状の光条・ひし形・下の街のシルエットで統一。
+4. **タグラインを少し大きく・はっきり**：`追うか、盗むか、欺くか。`（と各言語）を
+   12.5px → **16.3px（clamp 14〜17px）**、太字＋影で暗い背景でも読みやすく。
+5. **約2.2秒**（2.1秒で閉じ始める）で、**タップ／Space・Enter・Esc で即スキップ**。
+   `?splash=0` / `?demo=1` / `?chars=1` では従来どおり最初から出ない。
+6. **ビルド番号 9**：`CURRENT_PROJECT_VERSION = 9`（2箇所）・`www/index.html` の `1.0.0 · Build 9`。
+   ワークフローは pbxproj から番号を読むので書き換え不要（`docs/ios-testflight-build9.yml` も同梱）。
 
 ## Build 8 で入ったもの（DOROKEI PRO と4つの新しい街）
 
@@ -362,6 +380,8 @@ www/
   src/main.js           UI配線・入力・設定の保存・モーダル・ゲームループ
 test/core.test.js       既存ルールのユニットテスト（26本）
 test/build2.test.js     Build 2のユニットテスト（14本：茂み5秒・捜索・ステージ・音・言語）
+test/build9.test.js     Build 9のユニットテスト（パトカー横断・ポップ3Dロゴ・タグライン・約2.2秒・出荷準備）
+test/build8.test.js     Build 8のユニットテスト（PRO 4ステージ・歩道橋/2階・雪だるま変装・操作モード）
 test/build7.test.js     Build 7のユニットテスト（レーダー/タグ拡大・救出双方3秒・30秒のお宝移動・AIのバタつき・ワークフロー）
 test/build6.test.js     Build 6のユニットテスト（音の時計停止・確保距離と再判定・2秒クールタイム・役ヒント・勝利条件の穴・ワークフロー）
 test/build5.test.js     Build 5のユニットテスト（音の復帰・タグ拡大・救出後の振動バグ・5秒ルール・10秒拘束・ワークフロー）
@@ -370,6 +390,8 @@ test/build3.test.js     Build 3のユニットテスト（呼び名・拘束→�
 tools/serve.mjs         依存なし静的サーバー
 tools/shot.mjs          ヘッドレスChromiumでスクリーンショット撮影（タイトル・街・キャラ・隠れ・捜索）
 tools/interaction-test.mjs  ブラウザ操作の自動確認（モーダル・設定・隠れ・捜索・言語・リザルト・Build 7 の見た目）
+tools/b9-splash.mjs      Build 9 のオープニング確認（パトカー横断・ロゴ中央・タップ/キーでスキップ・2枚撮影）
+tools/b8-splash.mjs      Build 8 のオープニング／PRO の鍵の確認（履歴）
 tools/b7-check.mjs       Build 7 の見た目と重なりの実ブラウザ確認（レーダー・キャラ・お宝移動の案内）
 tools/ai-steadiness.mjs  CPU のバタつきを数値で測る（反転・往復・固まり）
 tools/ai-flip-trace.mjs  AI の反転現場を1件ずつ見る調査用
@@ -378,7 +400,9 @@ tools/make-icons.mjs    旧アイコン/スプラッシュの生成（Build 2ま
 tools/set-app-icon.py   決定版アイコン（assets/dorokei-appicon-1024.png）をアセットカタログへ配置
 ios/                    Capacitor iOS プロジェクト（Xcode）
 docs/privacy.md         プライバシーポリシー本文
-docs/ios-testflight-build7.yml  Build 7 のワークフロー（pbxproj からビルド番号を自動で読む・Safariで上書きする用）
+docs/ios-testflight-build9.yml  Build 9 のワークフロー（pbxproj からビルド番号を自動で読む・Safariで上書きする用）
+docs/ios-testflight-build8.yml  Build 8 のワークフロー（履歴）
+docs/ios-testflight-build7.yml  Build 7 のワークフロー（履歴）
 docs/ios-testflight-build6.yml  Build 6 のワークフロー（履歴）
 docs/ios-testflight-build5.yml  Build 5 のワークフロー（履歴）
 docs/ios-testflight-build4.yml  Build 4 のワークフロー（履歴）
@@ -387,11 +411,14 @@ docs/ios-testflight-build2.yml  Build 2 のワークフロー（履歴）
 
 ## テスト結果
 
-`npm test` → **172 / 172 pass**
+`npm test` → **179 / 179 pass**
+Build 9 のオープニング `node tools/b9-splash.mjs` → **all ok**
+（パトカー幅267px・中央を横断・ロゴが中央で止まる・タグライン16.3px・
+タップ/Spaceでスキップ・約2.1秒で自動で閉じる・`?splash=0`/`?demo=1`/`?chars=1` では出ない・
+コンソール/ページエラーなし）。画像は `downloads/dorokei-b9-splash-car.png`（横断中）と
+`downloads/dorokei-b9-splash-end.png`（ロゴが中央・タグライン）。
 Build 8 の見た目 `node tools/b8-shot.mjs` → タイトル（PRO のロック）と4つの街を撮影し、ページエラーなし
-Build 8 のオープニング／PRO の鍵 `node tools/b8-splash.mjs` → **all ok**
-（起動直後に出る・約1.8秒で消える・タップでスキップ・デモでは出ない・未購入は4つロック・
-ロックを押すと PRO シート・`?pro=1` で全開放）
+Build 8 のオープニング／PRO の鍵 `node tools/b8-splash.mjs` → **all ok**（履歴・当時の約1.8秒版）
 操作モード `node tools/b8-controls.mjs` → **all ok**
 （設定/☰で切替・localStorage 保存・固定スティックが隠れる・画面タッチのドラッグで移動・
 スティック時は画面ドラッグ無効・リロード後も保持・ページエラーなし）
@@ -435,9 +462,14 @@ CPU 8人の通し対戦（6シードで両陣営の勝ちが発生）・再現�
 - `docs/screenshots/dorokei-play.jpg` … 150m×150mの街全体・HUD・レーダー
 - アプリアイコン：`assets/appicon-1024.png`（Build 8 の文字ロゴ版は `downloads/dorokei-icon-text3.png` から生成）
 
+Build 9 のスクリーンショット（`downloads/`）:
+
+- `dorokei-b9-splash-car.png` … パトカーがロゴを連れて画面の中央を横断中
+- `dorokei-b9-splash-end.png` … ロゴが中央に置かれ、タグラインが出た状態
+
 Build 8 のスクリーンショット（`downloads/`）:
 
-- `dorokei-b8-splash.png` … 起動時のオープニング
+- `dorokei-b8-splash.png` … 起動時のオープニング（旧版）
 - `dorokei-b8-title.png` … タイトル（PRO の 🔒 バッジ）
 - `dorokei-b8-night.png` / `dorokei-b8-beach.png` / `dorokei-b8-snow.png` / `dorokei-b8-museum.png` … 4つの街
 
@@ -451,7 +483,7 @@ Build 8 のスクリーンショット（`downloads/`）:
 |---|---|
 | Bundle ID | `jp.signlink.Dorokei` |
 | アプリ名 | `DOROKEI` |
-| バージョン | `1.0.0`（**Build 7**） |
+| バージョン | `1.0.0`（**Build 9**） |
 | 対応 | iOS 15.0 以上 / iPhone・iPad / 縦横対応 / ステータスバー非表示 |
 | 暗号化 | `ITSAppUsesNonExemptEncryption = false`（輸出コンプライアンスの質問をスキップ） |
 
@@ -460,13 +492,13 @@ npx cap sync ios     # www → ios/App/App/public を更新（要 Node 22）
 npx cap open ios     # Xcode で開く（Macのみ）
 ```
 
-### TestFlight 配信（Build 7）
+### TestFlight 配信（Build 9）
 
-Build 番号は `7` に更新済みです。Build 7 のワークフローは **pbxproj の `CURRENT_PROJECT_VERSION` を
+Build 番号は `9` に更新済みです。Build 9 のワークフローは **pbxproj の `CURRENT_PROJECT_VERSION` を
 そのまま読み取る**ので、ファイル内にビルド番号を書く必要はありません（次回以降は pbxproj を上げるだけ）。
-GitHub連携の権限ではワークフローファイルを更新できないため、今回も Build 1 と同じく Safari で貼り付けます。
+`Capacitor sync OK` の確認も `Build $BUILD_NUMBER` を見るようにしたので、番号を上げても止まりません。
 
-1. Safari で `docs/ios-testflight-build7.yml` を開き、全文をコピー
+1. Safari で `docs/ios-testflight-build9.yml` を開き、全文をコピー
 2. GitHub の `signlinkjp/dorokei-game` → `.github/workflows/ios-testflight-build1.yml` → 鉛筆（Edit）
    → 全文を置き換えて Commit
 3. Actions →「**DOROKEI iOS TestFlight**」→ Run workflow

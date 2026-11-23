@@ -434,8 +434,10 @@ test('アイコンは 1024×1024 のアルファ無し PNG（App Store Connect �
 });
 
 test('Build 8：pbxproj のビルド番号8・PRO の商品ID・アプリ内のステージ選択', () => {
+  // Build 9 以降は番号が上がるので、固定値ではなく「8 以上」と index.html の一致を見る。
   const pbx = read('ios/App/App.xcodeproj/project.pbxproj');
-  assert.ok(pbx.includes('CURRENT_PROJECT_VERSION = 8;'));
+  const version = Number(/CURRENT_PROJECT_VERSION = (\d+);/.exec(pbx)?.[1]);
+  assert.ok(version >= 8, `ビルド番号が古い (${version})`);
   assert.ok(!pbx.includes('CURRENT_PROJECT_VERSION = 7;'));
   const swift = read('ios/App/App/AppDelegate.swift');
   assert.ok(swift.includes('jp.signlink.Dorokei.pro'));
@@ -446,7 +448,7 @@ test('Build 8：pbxproj のビルド番号8・PRO の商品ID・アプリ内の�
   assert.ok(html.includes('id="stageGrid"'));
   assert.ok(html.includes('id="proModal"'));
   assert.ok(html.includes('id="proPrice"'));
-  assert.ok(html.includes('Build 8'));
+  assert.match(html, new RegExp(`Build ${version}`));
   const main = read('www/src/main.js');
   assert.ok(main.includes('canPlayStage'));
   assert.ok(main.includes('openProModal'));
@@ -497,8 +499,8 @@ test('描画：雪だるま・飛行機・レーザー・高所の床がシー�
   assert.ok(mini.includes('this.map.high'));
 });
 
-// ---- 8. 起動時のオープニング（Build 8） ------------------------------------
-test('オープニング：約1.8秒で自動で消え、タップで即スキップ、デモでは出ない', () => {
+// ---- 8. 起動時のオープニング（Build 8 で追加、Build 9 でパトカー版に刷新） ----
+test('オープニング：数秒で自動で消え、タップで即スキップ、デモでは出ない', () => {
   const html = read('www/index.html');
   assert.ok(html.includes('id="splash"'));
   assert.ok(html.includes('splash-logo'));
@@ -509,7 +511,9 @@ test('オープニング：約1.8秒で自動で消え、タップで即スキ�
   assert.ok(/@keyframes siren-r/.test(css) && /@keyframes siren-b/.test(css));
   assert.ok(/\.splash\.out/.test(css));
   const main = read('www/src/main.js');
-  assert.ok(/setTimeout\(dismissSplash, 1850\)/.test(main), '自動で閉じる（約1.8秒）');
+  // Build 9 でパトカーがロゴを運ぶ約2.2秒のオープニングに変わった（2.0〜2.4秒の範囲を見る）
+  const timer = Number(/setTimeout\(dismissSplash, (\d+)\)/.exec(main)?.[1]);
+  assert.ok(timer >= 2000 && timer <= 2400, `自動で閉じる時間が範囲外 (${timer}ms)`);
   assert.ok(main.includes("splashEl.addEventListener('pointerdown', dismissSplash"));
   assert.ok(main.includes("q.get('splash') === '0'"));
   assert.ok(main.includes("!!q.get('demo')") && main.includes("!!q.get('chars')"));

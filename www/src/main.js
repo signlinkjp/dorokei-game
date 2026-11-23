@@ -126,8 +126,9 @@ const ui = {
   pauseRoleMission: $('pauseRoleMission'),
 };
 
-// ---- Build 8: 起動時のオープニング ---------------------------------------
-// 約1.8秒のアニメーション。画面のどこかをタップすればすぐ閉じる（待たせない）。
+// ---- Build 9: 起動時のオープニング ---------------------------------------
+// パトカーが右から左へ横断し、DOROKEI ロゴを中央に置いていく（約2.2秒）。
+// 画面のどこかをタップすればすぐ閉じる（待たせない）。
 // デモ・スクリーンショット（?demo=1 / ?chars=1）と ?splash=0 では最初から出さない。
 const splashEl = $('splash');
 let splashTimer = null;
@@ -163,9 +164,11 @@ function startSplash() {
     },
     { passive: true },
   );
-  // 最初の1フレームが描かれてから数え始める（重い初期化の間に消えてしまわないように）
+  // 最初の1フレームが描かれてから始める（重い3D初期化の間にアニメが終わってしまわないように、
+  // CSS 側は .play が付くまで止めてある）
   const arm = () => {
-    splashTimer = setTimeout(dismissSplash, 1850);
+    splashEl.classList.add('play');
+    splashTimer = setTimeout(dismissSplash, 2100);
   };
   if (typeof requestAnimationFrame === 'function') {
     requestAnimationFrame(() => requestAnimationFrame(arm));
