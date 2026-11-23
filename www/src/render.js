@@ -1,6 +1,15 @@
 // DOROKEI 3D renderer — 明るいポップな街・キャラ・牢屋・お宝・脱出ゲート
 import * as THREE from '../vendor/three.module.js';
-import { MAP, ROLE, looksLike, JAIL_SLOTS } from './core.js';
+import {
+  MAP,
+  ROLE,
+  looksLike,
+  JAIL_SLOTS,
+  laserActive,
+  heightAt,
+  airplaneState,
+  mulberry32,
+} from './core.js';
 
 // Build 7: キャラクター本体と頭上の識別タグをそれぞれワンサイズ拡大（トモアキさん指定）。
 // 当たり判定（cfg.radius 0.62）はゲーム側の値なので、見た目だけを大きくしている。
@@ -20,17 +29,14 @@ const COL = {
   beanie: 0xd8382f, // 泥棒の赤いニット帽
 };
 
-function makeSky() {
+function makeSky(stops = ['#3f8fdc', '#74bdf2', '#b9e2fb', '#ffe9c4', '#ffd9a8']) {
   const c = document.createElement('canvas');
   c.width = 16;
   c.height = 512;
   const g = c.getContext('2d');
   const grad = g.createLinearGradient(0, 0, 0, 512);
-  grad.addColorStop(0, '#3f8fdc');
-  grad.addColorStop(0.34, '#74bdf2');
-  grad.addColorStop(0.62, '#b9e2fb');
-  grad.addColorStop(0.82, '#ffe9c4');
-  grad.addColorStop(1, '#ffd9a8');
+  const at = [0, 0.34, 0.62, 0.82, 1];
+  stops.forEach((col, i) => grad.addColorStop(at[i] ?? i / (stops.length - 1), col));
   g.fillStyle = grad;
   g.fillRect(0, 0, 16, 512);
   const tex = new THREE.CanvasTexture(c);
@@ -305,6 +311,177 @@ function jailFloorTexture() {
   return tex;
 }
 
+/** 雪だるま（雪の街の飾り＋「かくれる」の変装） */
+function makeSnowman() {
+  const g = new THREE.Group();
+  const snow = new THREE.MeshLambertMaterial({ color: 0xfbfdff });
+  const ball = (r, y) => {
+    const m = new THREE.Mesh(new THREE.SphereGeometry(r, 14, 10), snow);
+    m.position.y = y;
+    return m;
+  };
+  g.add(ball(0.62, 0.6), ball(0.46, 1.28), ball(0.33, 1.78));
+  const eyeMat = new THREE.MeshBasicMaterial({ color: 0x22242c });
+  for (const side of [-1, 1]) {
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.055, 6, 5), eyeMat);
+    eye.position.set(side * 0.12, 1.84, 0.3);
+    g.add(eye);
+  }
+  const nose = new THREE.Mesh(
+    new THREE.ConeGeometry(0.07, 0.32, 6),
+    new THREE.MeshLambertMaterial({ color: 0xff8a2c }),
+  );
+  nose.position.set(0, 1.76, 0.36);
+  nose.rotation.x = Math.PI / 2;
+  g.add(nose);
+  const scarf = new THREE.Mesh(
+    new THREE.TorusGeometry(0.3, 0.08, 6, 14),
+    new THREE.MeshLambertMaterial({ color: 0xd8382f }),
+  );
+  scarf.position.y = 1.52;
+  scarf.rotation.x = Math.PI / 2;
+  g.add(scarf);
+  const hat = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.2, 0.2, 0.34, 10),
+    new THREE.MeshLambertMaterial({ color: 0x22242c }),
+  );
+  hat.position.y = 2.08;
+  const brim = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.36, 0.36, 0.06, 12),
+    new THREE.MeshLambertMaterial({ color: 0x22242c }),
+  );
+  brim.position.y = 1.94;
+  g.add(hat, brim);
+  // 腕（木の枝）
+  for (const side of [-1, 1]) {
+    const arm = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.035, 0.035, 0.8, 5),
+      new THREE.MeshLambertMaterial({ color: 0x8a6240 }),
+    );
+    arm.position.set(side * 0.66, 1.3, 0);
+    arm.rotation.z = side * 1.1;
+    g.add(arm);
+  }
+  return g;
+}
+
+/** 海辺を横切るリゾート機（翼幅46m・低空） */
+function buildAirplane() {
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(
+    new THREE.CylinderGeometry(2.1, 1.7, 30, 12),
+    new THREE.MeshLambertMaterial({ color: 0xf7fbff }),
+  );
+  body.rotation.z = Math.PI / 2;
+  g.add(body);
+  const nose = new THREE.Mesh(
+    new THREE.SphereGeometry(2.1, 12, 10),
+    new THREE.MeshLambertMaterial({ color: 0xf7fbff }),
+  );
+  nose.position.x = 15;
+  g.add(nose);
+  const tailCone = new THREE.Mesh(
+    new THREE.ConeGeometry(1.7, 5, 10),
+    new THREE.MeshLambertMaterial({ color: 0xf7fbff }),
+  );
+  tailCone.rotation.z = -Math.PI / 2;
+  tailCone.position.x = -16.5;
+  g.add(tailCone);
+  const wing = new THREE.Mesh(
+    new THREE.BoxGeometry(6.2, 0.5, 44),
+    new THREE.MeshLambertMaterial({ color: 0xe8f2fb }),
+  );
+  wing.position.set(0.5, -0.4, 0);
+  g.add(wing);
+  const tailWing = new THREE.Mesh(
+    new THREE.BoxGeometry(3.2, 0.4, 15),
+    new THREE.MeshLambertMaterial({ color: 0xe8f2fb }),
+  );
+  tailWing.position.set(-13, 0.2, 0);
+  g.add(tailWing);
+  const fin = new THREE.Mesh(
+    new THREE.BoxGeometry(3.6, 5.4, 0.5),
+    new THREE.MeshLambertMaterial({ color: 0xe8443f }),
+  );
+  fin.position.set(-13.6, 2.6, 0);
+  g.add(fin);
+  for (const z of [-9, 9]) {
+    const engine = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.05, 1.05, 3.2, 10),
+      new THREE.MeshLambertMaterial({ color: 0xd9e6f2 }),
+    );
+    engine.rotation.z = Math.PI / 2;
+    engine.position.set(1.4, -1.5, z);
+    g.add(engine);
+    const stripe = new THREE.Mesh(
+      new THREE.BoxGeometry(31, 0.5, 0.2),
+      new THREE.MeshLambertMaterial({ color: 0x2f8fe0 }),
+    );
+    stripe.position.set(0, 0.4, 2.05);
+    g.add(stripe);
+  }
+  // 窓
+  for (let i = 0; i < 12; i++) {
+    for (const z of [-1.9, 1.9]) {
+      const w = new THREE.Mesh(
+        new THREE.BoxGeometry(0.8, 0.45, 0.1),
+        new THREE.MeshBasicMaterial({ color: 0x33455c }),
+      );
+      w.position.set(-10 + i * 1.8, 0.7, z);
+      g.add(w);
+    }
+  }
+  g.userData.span = 46;
+  return g;
+}
+
+/** 高所の手すり。スロープが接する辺は、その区間だけ空ける */
+function railingSegments(h, ramps) {
+  const x0 = h.x - h.w / 2;
+  const x1 = h.x + h.w / 2;
+  const z0 = h.z - h.d / 2;
+  const z1 = h.z + h.d / 2;
+  const edges = [
+    { kind: 'x', fixed: z0, a: x0, b: x1 },
+    { kind: 'x', fixed: z1, a: x0, b: x1 },
+    { kind: 'z', fixed: x0, a: z0, b: z1 },
+    { kind: 'z', fixed: x1, a: z0, b: z1 },
+  ];
+  const out = [];
+  for (const e of edges) {
+    const gaps = [];
+    for (const r of ramps || []) {
+      const lo = e.kind === 'x' ? r.z - r.d / 2 : r.x - r.w / 2;
+      const hi = e.kind === 'x' ? r.z + r.d / 2 : r.x + r.w / 2;
+      const touches = Math.abs(e.fixed - lo) < 0.8 || Math.abs(e.fixed - hi) < 0.8;
+      if (!touches) continue;
+      const olo = e.kind === 'x' ? r.x - r.w / 2 : r.z - r.d / 2;
+      const ohi = e.kind === 'x' ? r.x + r.w / 2 : r.z + r.d / 2;
+      if (ohi < e.a || olo > e.b) continue;
+      gaps.push([olo - 0.7, ohi + 0.7]);
+    }
+    let segs = [[e.a, e.b]];
+    for (const [g0, g1] of gaps) {
+      const next = [];
+      for (const [s0, s1] of segs) {
+        if (g1 <= s0 || g0 >= s1) {
+          next.push([s0, s1]);
+          continue;
+        }
+        if (g0 > s0) next.push([s0, Math.max(s0, g0)]);
+        if (g1 < s1) next.push([Math.min(s1, g1), s1]);
+      }
+      segs = next;
+    }
+    for (const [s0, s1] of segs) {
+      if (s1 - s0 < 1) continue;
+      if (e.kind === 'x') out.push({ x0: s0, z0: e.fixed, x1: s1, z1: e.fixed });
+      else out.push({ x0: e.fixed, z0: s0, x1: e.fixed, z1: s1 });
+    }
+  }
+  return out;
+}
+
 export class World {
   constructor(canvas) {
     this.canvas = canvas;
@@ -313,8 +490,12 @@ export class World {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
 
     this.scene = new THREE.Scene();
-    this.scene.background = makeSky();
-    this.scene.fog = new THREE.Fog(0xd9ecff, 95, 210);
+    // Build 8: ステージごとの空・フォグ・明かり（loadStage で差し替える）
+    this.map = MAP;
+    this.stageId = MAP.id || 'city';
+    this.theme = MAP.theme;
+    this.scene.background = makeSky(this.theme.sky);
+    this.scene.fog = new THREE.Fog(this.theme.fog, this.theme.fogNear, this.theme.fogFar);
 
     this.camera = new THREE.PerspectiveCamera(52, 1, 0.1, 500);
     this.camera.position.set(-20, 26, 60);
@@ -336,7 +517,7 @@ export class World {
     this.charFocus = { x: 0, z: 20 };
     this.playerRing = null;
     // 牢屋・拘束中の俯瞰カメラ（スティックで街を見渡せる）
-    this.lookPan = { x: MAP.jail.x, z: MAP.jail.z };
+    this.lookPan = { x: this.map.jail.x, z: this.map.jail.z };
     this._inJailView = false;
 
     this.buildLights();
@@ -348,6 +529,8 @@ export class World {
     this.buildTrees();
     this.buildBushes();
     this.buildProps();
+    this.buildPlatforms();
+    this.buildStageDecor();
     this.buildCarryGuide();
 
     this.camLift = 0;
@@ -357,13 +540,73 @@ export class World {
     window.addEventListener('resize', () => this.resize());
   }
 
+  /**
+   * Build 8: ステージのマップに合わせて世界を作り直す。
+   * キャラクター・お宝・ピン・エフェクトの入れ物は残し、地形と飾りだけを建て替える。
+   */
+  loadStage(map) {
+    if (!map || map.id === this.stageId) return false;
+    this.clearStage();
+    this.map = map;
+    this.stageId = map.id;
+    this.theme = map.theme || MAP.theme;
+    this.scene.background = makeSky(this.theme.sky);
+    this.scene.fog = new THREE.Fog(this.theme.fog, this.theme.fogNear, this.theme.fogFar);
+    this.lookPan = { x: map.jail.x, z: map.jail.z };
+    this.buildLights();
+    this.buildGround();
+    this.buildBuildings();
+    this.buildCars();
+    this.buildJail();
+    this.buildGate();
+    this.buildTrees();
+    this.buildBushes();
+    this.buildProps();
+    this.buildPlatforms();
+    this.buildStageDecor();
+    this.buildCarryGuide();
+    return true;
+  }
+
+  /** 地形・飾り・明かりだけを片付ける（キャラとエフェクトは残す） */
+  clearStage() {
+    const keep = new Set([this.characterRoot, this.treasureRoot, this.pingRoot, this.fxRoot]);
+    for (const child of [...this.scene.children]) {
+      if (keep.has(child)) continue;
+      this.scene.remove(child);
+      child.traverse?.((o) => {
+        o.geometry?.dispose?.();
+        const mats = Array.isArray(o.material) ? o.material : [o.material];
+        for (const m of mats) m?.dispose?.();
+        if (o.material?.map && o.material.map !== this.scene.background) o.material.map.dispose?.();
+      });
+    }
+    this.buildings = [];
+    this.bushMeshes = [];
+    this.bushMats = [];
+    this.laserMeshes = [];
+    this.lampGlows = [];
+    this.airplaneGroup = null;
+    this.airplaneShadow = null;
+    this.snowPoints = null;
+    this.playerRing = null;
+    this.sunLight = null;
+    this.hemi = null;
+    this.fillLight = null;
+  }
+
   buildLights() {
-    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x9fc6a8, 1.15));
-    const sun = new THREE.DirectionalLight(0xfff4d6, 1.55);
+    const t = this.theme;
+    // Build 8: ステージの明かり（夜は弱い青、雪は白っぽい、博物館は暖色）
+    this.hemi = new THREE.HemisphereLight(t.ambient ?? 0xffffff, 0x9fc6a8, t.hemi ?? 1.15);
+    this.scene.add(this.hemi);
+    const sun = new THREE.DirectionalLight(t.sun ?? 0xfff4d6, t.sunIntensity ?? 1.55);
     sun.position.set(38, 60, 24);
+    this.sunLight = sun;
     this.scene.add(sun);
-    const fill = new THREE.DirectionalLight(0xbfd8ff, 0.55);
+    const fill = new THREE.DirectionalLight(t.decor === 'night' ? 0x6f88d8 : 0xbfd8ff, 0.55);
     fill.position.set(-40, 26, -30);
+    this.fillLight = fill;
     this.scene.add(fill);
 
     // 太陽の光暈
@@ -391,146 +634,283 @@ export class World {
   }
 
   buildGround() {
-    const b = MAP.bounds;
+    const b = this.map.bounds;
+    const t = this.theme;
+    const decor = t.decor;
     const W = 340;
     const D = 340;
-    const ground = new THREE.Mesh(
-      new THREE.BoxGeometry(W, 0.6, D),
-      new THREE.MeshLambertMaterial({ color: 0x74c96a }),
-    );
-    ground.position.y = -0.3;
-    this.scene.add(ground);
 
-    // 街の外周（生け垣）で世界の端を分かりやすくする
-    const hedgeMat = new THREE.MeshLambertMaterial({ color: 0x3f8f4a });
-    const edge = 2.6;
-    for (const [x, z, w, d] of [
-      [0, b.minZ - edge, b.maxX - b.minX + edge * 2, edge],
-      [0, b.maxZ + edge, b.maxX - b.minX + edge * 2, edge],
-      [b.minX - edge, 0, edge, b.maxZ - b.minZ],
-      [b.maxX + edge, 0, edge, b.maxZ - b.minZ],
-    ]) {
-      const h = new THREE.Mesh(new THREE.BoxGeometry(w, 1.6, d), hedgeMat);
-      h.position.set(x, 0.8, z);
-      this.scene.add(h);
-    }
+    if (decor === 'beach') {
+      // ---- 海辺のリゾート: 海・白い砂の島・波打ち際 ----
+      const ocean = new THREE.Mesh(
+        new THREE.BoxGeometry(W, 0.5, D),
+        new THREE.MeshLambertMaterial({ color: t.water }),
+      );
+      ocean.position.y = -0.45;
+      this.scene.add(ocean);
+      const island = new THREE.Mesh(
+        new THREE.CylinderGeometry(73, 76, 0.8, 64),
+        new THREE.MeshLambertMaterial({ color: t.ground }),
+      );
+      island.position.y = -0.05;
+      this.scene.add(island);
+      const foam = new THREE.Mesh(
+        new THREE.RingGeometry(72, 78, 64),
+        new THREE.MeshLambertMaterial({ color: 0xf4ffff, transparent: true, opacity: 0.75 }),
+      );
+      foam.rotation.x = -Math.PI / 2;
+      foam.position.y = 0.02;
+      this.scene.add(foam);
+      // 砂浜の濃淡（乾いた砂の帯）
+      const dry = new THREE.Mesh(
+        new THREE.CircleGeometry(69, 48),
+        new THREE.MeshLambertMaterial({ color: 0xe6cf9c }),
+      );
+      dry.rotation.x = -Math.PI / 2;
+      dry.position.y = 0.03;
+      this.scene.add(dry);
+      // 砂のきらめき
+      const spark = new THREE.Mesh(
+        new THREE.CircleGeometry(66, 48),
+        new THREE.MeshBasicMaterial({ color: 0xfff3cf, transparent: true, opacity: 0.18 }),
+      );
+      spark.rotation.x = -Math.PI / 2;
+      spark.position.y = 0.04;
+      this.scene.add(spark);
+    } else {
+      const ground = new THREE.Mesh(
+        new THREE.BoxGeometry(W, 0.6, D),
+        new THREE.MeshLambertMaterial({ color: t.ground }),
+      );
+      ground.position.y = -0.3;
+      this.scene.add(ground);
 
-    // 道路
-    const roadMat = new THREE.MeshLambertMaterial({ color: 0xa7b6c8 });
-    const curbMat = new THREE.MeshLambertMaterial({ color: 0xc9d4e2 });
-    for (const r of MAP.roads) {
-      const curb = new THREE.Mesh(new THREE.PlaneGeometry(r.w + 2.2, r.d + 2.2), curbMat);
-      curb.rotation.x = -Math.PI / 2;
-      curb.position.set(r.x, 0.015, r.z);
-      const road = new THREE.Mesh(new THREE.PlaneGeometry(r.w, r.d), roadMat);
-      road.rotation.x = -Math.PI / 2;
-      road.position.set(r.x, 0.03, r.z);
-      this.scene.add(curb, road);
-    }
-
-    // 中央線（白い破線）と横断歩道はインスタンスでまとめて描く
-    const lineMat = new THREE.MeshBasicMaterial({
-      color: 0xf7fbff,
-      transparent: true,
-      opacity: 0.75,
-    });
-    const flat = new THREE.Matrix4();
-    const rotX = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
-    const unit = new THREE.Vector3(1, 1, 1);
-    const marks = [];
-    for (let x = -74; x <= 74; x += 8) {
-      for (const z of [0, -45, 45]) marks.push({ x: x + 2, z, w: 3.6, d: 0.45 });
-    }
-    for (let z = -74; z <= 74; z += 8) {
-      for (const x of [0, -45, 45]) marks.push({ x, z: z + 2, w: 0.45, d: 3.6 });
-    }
-    for (const cx of [-45, 0, 45]) {
-      for (const cz of [-45, 0, 45]) {
-        for (let i = 0; i < 6; i++) {
-          for (const side of [-1, 1]) {
-            marks.push({ x: cx - 3 + i * 1.2, z: cz + side * 7.6, w: 0.7, d: 3.2 });
-            marks.push({ x: cx + side * 7.6, z: cz - 3 + i * 1.2, w: 3.2, d: 0.7 });
-          }
+      // 外周（生け垣）。博物館は外壁を建物として描くので生け垣なし。
+      if (decor !== 'museum') {
+        const hedgeMat = new THREE.MeshLambertMaterial({ color: t.hedge });
+        const edge = 2.6;
+        for (const [x, z, w, d] of [
+          [0, b.minZ - edge, b.maxX - b.minX + edge * 2, edge],
+          [0, b.maxZ + edge, b.maxX - b.minX + edge * 2, edge],
+          [b.minX - edge, 0, edge, b.maxZ - b.minZ],
+          [b.maxX + edge, 0, edge, b.maxZ - b.minZ],
+        ]) {
+          const h = new THREE.Mesh(new THREE.BoxGeometry(w, 1.6, d), hedgeMat);
+          h.position.set(x, 0.8, z);
+          this.scene.add(h);
         }
       }
     }
-    const markGeo = new THREE.PlaneGeometry(1, 1);
-    const markMesh = new THREE.InstancedMesh(markGeo, lineMat, marks.length);
-    marks.forEach((mk, i) => {
-      flat.compose(
-        new THREE.Vector3(mk.x, 0.04, mk.z),
-        rotX,
-        new THREE.Vector3(mk.w, mk.d, 1),
-      );
-      markMesh.setMatrixAt(i, flat);
-    });
-    markMesh.instanceMatrix.needsUpdate = true;
-    this.scene.add(markMesh);
 
-    // 芝・公園・広場
-    const patchMat = new THREE.MeshLambertMaterial({ color: 0x63bd5f });
-    for (const p of [
-      { x: -22, z: 22, r: 17 },
-      { x: -62, z: -46, r: 6 },
-      { x: 62, z: -46, r: 6 },
-      { x: 62, z: -30, r: 6 },
-      { x: -22, z: -16, r: 8 },
-      { x: 18, z: -50, r: 5 },
-    ]) {
-      const patch = new THREE.Mesh(new THREE.CircleGeometry(p.r, 26), patchMat);
-      patch.rotation.x = -Math.PI / 2;
-      patch.position.set(p.x, 0.05, p.z);
-      this.scene.add(patch);
+    // 道路・床
+    const roadMat = new THREE.MeshLambertMaterial({ color: t.road });
+    const curbMat = new THREE.MeshLambertMaterial({ color: t.curb });
+    for (const r of this.map.roads) {
+      if (decor === 'beach') {
+        // 板張りの遊歩道（木の板を1枚ずつ）
+        const base = new THREE.Mesh(
+          new THREE.BoxGeometry(r.w + 1.2, 0.28, r.d + 1.2),
+          new THREE.MeshLambertMaterial({ color: 0xb98a55 }),
+        );
+        base.position.set(r.x, 0.14, r.z);
+        this.scene.add(base);
+        const plankMat = new THREE.MeshLambertMaterial({ color: t.road });
+        const across = r.w >= r.d;
+        const len = across ? r.w : r.d;
+        const span = across ? r.d : r.w;
+        const n = Math.max(3, Math.floor(len / 1.1));
+        for (let i = 0; i < n; i++) {
+          const p = new THREE.Mesh(
+            new THREE.BoxGeometry(across ? len / n - 0.08 : span, 0.08, across ? span : len / n - 0.08),
+            plankMat,
+          );
+          p.position.set(
+            across ? r.x - len / 2 + (i + 0.5) * (len / n) : r.x,
+            0.3,
+            across ? r.z : r.z - len / 2 + (i + 0.5) * (len / n),
+          );
+          this.scene.add(p);
+        }
+      } else {
+        const curb = new THREE.Mesh(new THREE.PlaneGeometry(r.w + 2.2, r.d + 2.2), curbMat);
+        curb.rotation.x = -Math.PI / 2;
+        curb.position.set(r.x, 0.015, r.z);
+        const road = new THREE.Mesh(new THREE.PlaneGeometry(r.w, r.d), roadMat);
+        road.rotation.x = -Math.PI / 2;
+        road.position.set(r.x, 0.03, r.z);
+        this.scene.add(curb, road);
+      }
     }
 
-    // 公園の池
-    for (const p of MAP.ponds) {
+    // 中央線・横断歩道（街らしいステージだけ）
+    if (decor === 'city' || decor === 'night' || decor === 'snow') {
+      const lineMat = new THREE.MeshBasicMaterial({
+        color: 0xf7fbff,
+        transparent: true,
+        opacity: decor === 'snow' ? 0.5 : 0.75,
+      });
+      const flat = new THREE.Matrix4();
+      const rotX = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
+      const marks = [];
+      for (let x = -74; x <= 74; x += 8) {
+        for (const z of [0, -45, 45]) marks.push({ x: x + 2, z, w: 3.6, d: 0.45 });
+      }
+      for (let z = -74; z <= 74; z += 8) {
+        for (const x of [0, -45, 45]) marks.push({ x, z: z + 2, w: 0.45, d: 3.6 });
+      }
+      for (const cx of [-45, 0, 45]) {
+        for (const cz of [-45, 0, 45]) {
+          for (let i = 0; i < 6; i++) {
+            for (const side of [-1, 1]) {
+              marks.push({ x: cx - 3 + i * 1.2, z: cz + side * 7.6, w: 0.7, d: 3.2 });
+              marks.push({ x: cx + side * 7.6, z: cz - 3 + i * 1.2, w: 3.2, d: 0.7 });
+            }
+          }
+        }
+      }
+      const markGeo = new THREE.PlaneGeometry(1, 1);
+      const markMesh = new THREE.InstancedMesh(markGeo, lineMat, marks.length);
+      marks.forEach((mk, i) => {
+        flat.compose(
+          new THREE.Vector3(mk.x, 0.04, mk.z),
+          rotX,
+          new THREE.Vector3(mk.w, mk.d, 1),
+        );
+        markMesh.setMatrixAt(i, flat);
+      });
+      markMesh.instanceMatrix.needsUpdate = true;
+      this.scene.add(markMesh);
+    }
+
+    // 芝・公園・広場（街らしいステージ）
+    if (decor === 'city' || decor === 'night' || decor === 'snow') {
+      const patchMat = new THREE.MeshLambertMaterial({
+        color: decor === 'snow' ? 0xdfeaf5 : decor === 'night' ? 0x1d4433 : 0x63bd5f,
+      });
+      for (const p of [
+        { x: -22, z: 22, r: 17 },
+        { x: -62, z: -46, r: 6 },
+        { x: 62, z: -46, r: 6 },
+        { x: 62, z: -30, r: 6 },
+        { x: -22, z: -16, r: 8 },
+        { x: 18, z: -50, r: 5 },
+      ]) {
+        const patch = new THREE.Mesh(new THREE.CircleGeometry(p.r, 26), patchMat);
+        patch.rotation.x = -Math.PI / 2;
+        patch.position.set(p.x, 0.05, p.z);
+        this.scene.add(patch);
+      }
+    }
+
+    // 池（雪の街では凍って光る氷の広場）
+    for (const p of this.map.ponds) {
+      const frozen = decor === 'snow';
       const pond = new THREE.Mesh(
         new THREE.CircleGeometry(p.r, 30),
-        new THREE.MeshLambertMaterial({ color: 0x6fc9e8 }),
+        new THREE.MeshLambertMaterial({
+          color: frozen ? 0xbfe9ff : 0x6fc9e8,
+          transparent: frozen,
+          opacity: frozen ? 0.92 : 1,
+        }),
       );
       pond.rotation.x = -Math.PI / 2;
       pond.position.set(p.x, 0.06, p.z);
       const rim = new THREE.Mesh(
         new THREE.RingGeometry(p.r, p.r + 0.7, 30),
-        new THREE.MeshLambertMaterial({ color: 0xd9c9a3 }),
+        new THREE.MeshLambertMaterial({ color: frozen ? 0xe8f6ff : 0xd9c9a3 }),
       );
       rim.rotation.x = -Math.PI / 2;
       rim.position.set(p.x, 0.055, p.z);
       this.scene.add(pond, rim);
+      if (frozen) {
+        const shine = new THREE.Mesh(
+          new THREE.RingGeometry(p.r * 0.25, p.r * 0.9, 24),
+          new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.22 }),
+        );
+        shine.rotation.x = -Math.PI / 2;
+        shine.position.set(p.x, 0.07, p.z);
+        this.scene.add(shine);
+      }
     }
 
-    // 駐車場の白線
-    const pLine = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.6 });
-    for (let i = 0; i < 7; i++) {
-      const l = new THREE.Mesh(new THREE.PlaneGeometry(0.2, 12), pLine);
-      l.rotation.x = -Math.PI / 2;
-      l.position.set(-40 + i * 4, 0.05, -62);
-      this.scene.add(l);
+    // 駐車場の白線（街だけ）
+    if (decor === 'city' || decor === 'night') {
+      const pLine = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.6 });
+      for (let i = 0; i < 7; i++) {
+        const l = new THREE.Mesh(new THREE.PlaneGeometry(0.2, 12), pLine);
+        l.rotation.x = -Math.PI / 2;
+        l.position.set(-40 + i * 4, 0.05, -62);
+        this.scene.add(l);
+      }
     }
 
     // 脱出ゲート前の広場
     const gzone = new THREE.Mesh(
-      new THREE.PlaneGeometry(MAP.gate.w + 6, MAP.gate.d + 4),
-      new THREE.MeshLambertMaterial({ color: 0x9fb0c6 }),
+      new THREE.PlaneGeometry(this.map.gate.w + 6, this.map.gate.d + 4),
+      new THREE.MeshLambertMaterial({ color: decor === 'beach' ? 0xc79a63 : decor === 'museum' ? 0xded3bf : 0x9fb0c6 }),
     );
     gzone.rotation.x = -Math.PI / 2;
-    gzone.position.set(MAP.gate.x, 0.05, MAP.gate.z);
+    gzone.position.set(this.map.gate.x, 0.05, this.map.gate.z);
     this.scene.add(gzone);
+
+    // 博物館: 大理石の1F床（目地入り）と中央の丸い意匠
+    if (decor === 'museum') {
+      const marble = new THREE.Mesh(
+        new THREE.PlaneGeometry(116, 116),
+        new THREE.MeshLambertMaterial({ color: 0xf3ede0 }),
+      );
+      marble.rotation.x = -Math.PI / 2;
+      marble.position.y = 0.02;
+      this.scene.add(marble);
+      const seamMat = new THREE.MeshBasicMaterial({
+        color: 0xd9cfba,
+        transparent: true,
+        opacity: 0.55,
+      });
+      for (let p = -56; p <= 56; p += 8) {
+        const sx = new THREE.Mesh(new THREE.PlaneGeometry(0.12, 114), seamMat);
+        sx.rotation.x = -Math.PI / 2;
+        sx.position.set(p, 0.025, 0);
+        const sz = new THREE.Mesh(new THREE.PlaneGeometry(114, 0.12), seamMat);
+        sz.rotation.x = -Math.PI / 2;
+        sz.position.set(0, 0.025, p);
+        this.scene.add(sx, sz);
+      }
+      const medallion = new THREE.Mesh(
+        new THREE.RingGeometry(9, 12, 48),
+        new THREE.MeshLambertMaterial({ color: 0xe4d9c2 }),
+      );
+      medallion.rotation.x = -Math.PI / 2;
+      medallion.position.y = 0.03;
+      const inner = new THREE.Mesh(
+        new THREE.CircleGeometry(8.6, 48),
+        new THREE.MeshLambertMaterial({ color: 0xefe4cd }),
+      );
+      inner.rotation.x = -Math.PI / 2;
+      inner.position.y = 0.028;
+      this.scene.add(medallion, inner);
+    }
   }
 
   buildBuildings() {
     const windowMats = [];
     // Build 4: カメラとプレイヤーの間を遮る高い建物を透かすため、建物ごとに覚えておく
     this.buildings = [];
-    for (const o of MAP.obstacles) {
+    const bodyMul = this.theme.bodyMul ?? 1;
+    for (const o of this.map.obstacles) {
       if (o.kind === 'car') continue;
-      const mat = new THREE.MeshLambertMaterial({ color: o.color });
+      // ケース・柱は専用の形で建てる（博物館・歩道橋）
+      if (o.kind === 'case' || o.kind === 'pillar') {
+        this.buildSpecialObstacle(o);
+        continue;
+      }
+      const baseColor = new THREE.Color(o.color).multiplyScalar(bodyMul);
+      const mat = new THREE.MeshLambertMaterial({ color: baseColor });
       const box = new THREE.Mesh(new THREE.BoxGeometry(o.w, o.h, o.d), mat);
       box.position.set(o.x, o.h / 2, o.z);
       this.scene.add(box);
 
-      const roofColor = ROOF_TINT[o.kind] ?? o.color;
+      const roofColor = new THREE.Color(ROOF_TINT[o.kind] ?? o.color).multiplyScalar(bodyMul);
       const roofMat = new THREE.MeshLambertMaterial({ color: roofColor });
       const roof = new THREE.Mesh(new THREE.BoxGeometry(o.w + 0.8, 0.55, o.d + 0.8), roofMat);
       roof.position.set(o.x, o.h + 0.27, o.z);
@@ -590,7 +970,7 @@ export class World {
     }
 
     // 建物の接地影（ポップな見た目でも立体感が出る）
-    const shadowRects = MAP.obstacles.filter((o) => o.kind !== 'car' && o.h > 1.5);
+    const shadowRects = this.map.obstacles.filter((o) => o.kind !== 'car' && o.kind !== 'case' && o.h > 1.5);
     if (shadowRects.length) {
       const geo = new THREE.PlaneGeometry(1, 1);
       const mat = new THREE.MeshBasicMaterial({ color: 0x2c6b3c, transparent: true, opacity: 0.14 });
@@ -612,7 +992,11 @@ export class World {
     // 窓をひとつの InstancedMesh に
     if (windowMats.length) {
       const geo = new THREE.PlaneGeometry(1.15, 0.9);
-      const mat = new THREE.MeshBasicMaterial({ color: 0xfff3c8 });
+      const mat = new THREE.MeshBasicMaterial({
+        color: this.theme.decor === 'night' ? 0xffdf8a : this.theme.decor === 'snow' ? 0xeaf4ff : 0xfff3c8,
+        transparent: this.theme.decor === 'night',
+        opacity: this.theme.decor === 'night' ? 0.95 : 1,
+      });
       const inst = new THREE.InstancedMesh(geo, mat, windowMats.length);
       const m = new THREE.Matrix4();
       const q = new THREE.Quaternion();
@@ -629,10 +1013,43 @@ export class World {
     }
   }
 
+  /** 展示ケース（ガラス＋台座）と歩道橋の柱（Build 8） */
+  buildSpecialObstacle(o) {
+    const ground = heightAt(this.map, o.x, o.z).y;
+    const g = new THREE.Group();
+    if (o.kind === 'case') {
+      const base = new THREE.Mesh(
+        new THREE.BoxGeometry(o.w, 0.75, o.d),
+        new THREE.MeshLambertMaterial({ color: 0xe4d9c2 }),
+      );
+      base.position.y = 0.37;
+      const glass = new THREE.Mesh(
+        new THREE.BoxGeometry(o.w * 0.86, o.h - 0.75, o.d * 0.86),
+        new THREE.MeshLambertMaterial({ color: 0xbfe3ef, transparent: true, opacity: 0.42 }),
+      );
+      glass.position.y = 0.75 + (o.h - 0.75) / 2;
+      const loot = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.45, 0),
+        new THREE.MeshLambertMaterial({ color: 0xffcf5a, emissive: 0x7a5a10 }),
+      );
+      loot.position.y = 1.15;
+      g.add(base, glass, loot);
+    } else {
+      const col = new THREE.Mesh(
+        new THREE.CylinderGeometry(o.w / 2, o.w / 2, o.h, 12),
+        new THREE.MeshLambertMaterial({ color: o.color ?? 0x8d95a6 }),
+      );
+      col.position.y = o.h / 2;
+      g.add(col);
+    }
+    g.position.set(o.x, ground, o.z);
+    this.scene.add(g);
+  }
+
   buildCars() {
     const wheelMat = new THREE.MeshLambertMaterial({ color: 0x22262f });
     const glassMat = new THREE.MeshLambertMaterial({ color: 0x2a3242 });
-    for (const o of MAP.obstacles) {
+    for (const o of this.map.obstacles) {
       if (o.kind !== 'car') continue;
       const g = new THREE.Group();
       const body = new THREE.Mesh(
@@ -677,7 +1094,7 @@ export class World {
    * 上から見ると「警察署の中の牢屋」がひと目で分かり、中の様子も明るく見える。
    */
   buildJail() {
-    const jail = MAP.jail;
+    const jail = this.map.jail;
 
     // ---- 明るい牢屋の床（タイル＋JAILの文字） ----
     const floorTex = jailFloorTexture();
@@ -704,7 +1121,7 @@ export class World {
     // ---- 壁（白い警察署の壁＋青い帯） ----
     const wallMat = new THREE.MeshLambertMaterial({ color: 0xf2f6fc });
     const stripeMat = new THREE.MeshLambertMaterial({ color: 0x2f6fd8 });
-    for (const w of MAP.jailWalls) {
+    for (const w of this.map.jailWalls) {
       const m = new THREE.Mesh(new THREE.BoxGeometry(w.w, w.h, w.d), wallMat);
       m.position.set(w.x, w.h / 2, w.z);
       this.scene.add(m);
@@ -779,7 +1196,7 @@ export class World {
     this.scene.add(inst);
 
     // ---- 入口（ゲート）と看板 ----
-    const door = MAP.jailDoor;
+    const door = this.map.jailDoor;
     for (const side of [-1, 1]) {
       const post = new THREE.Mesh(
         new THREE.BoxGeometry(0.55, 4.2, 0.55),
@@ -886,7 +1303,7 @@ export class World {
   }
 
   buildGate() {
-    const g = MAP.gate;
+    const g = this.map.gate;
     const frameMat = new THREE.MeshLambertMaterial({ color: 0x2f6fd8 });
     for (const side of [-1, 1]) {
       const pillar = new THREE.Mesh(new THREE.BoxGeometry(1.1, 5.4, 1.1), frameMat);
@@ -1001,10 +1418,82 @@ export class World {
   }
 
   buildTrees() {
+    const decor = this.theme.decor;
+    if (decor === 'museum' || !this.map.trees.length) return;
+    if (decor === 'beach') {
+      // ヤシの木：曲がった幹＋6枚の葉
+      for (const t of this.map.trees) {
+        const g = new THREE.Group();
+        const trunk = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.2, 0.42, 5.4, 7),
+          new THREE.MeshLambertMaterial({ color: 0xb98a55 }),
+        );
+        trunk.position.y = 2.7;
+        trunk.rotation.z = 0.1;
+        g.add(trunk);
+        // 葉は「外へ伸びて先が垂れる」形（真上から見ても木らしく見えるように）
+        for (let i = 0; i < 7; i++) {
+          const a = (i / 7) * Math.PI * 2;
+          const frond = new THREE.Group();
+          const leaf = new THREE.Mesh(
+            new THREE.BoxGeometry(2.3, 0.12, 0.62),
+            new THREE.MeshLambertMaterial({ color: i % 2 ? 0x3fae63 : 0x2f9455 }),
+          );
+          leaf.position.x = 1.1;
+          leaf.rotation.z = -0.34;
+          const tip = new THREE.Mesh(
+            new THREE.BoxGeometry(1.0, 0.1, 0.4),
+            new THREE.MeshLambertMaterial({ color: 0x59c47a }),
+          );
+          tip.position.set(2.05, -0.52, 0);
+          tip.rotation.z = -0.62;
+          frond.add(leaf, tip);
+          frond.position.y = 5.35;
+          frond.rotation.y = -a;
+          g.add(frond);
+        }
+        for (const [nx, nz] of [[0.3, 0.2], [-0.25, 0.3], [0.05, -0.3]]) {
+          const nut = new THREE.Mesh(
+            new THREE.SphereGeometry(0.24, 8, 6),
+            new THREE.MeshLambertMaterial({ color: 0x6b4a2a }),
+          );
+          nut.position.set(nx, 5.05, nz);
+          g.add(nut);
+        }
+        g.position.set(t.x, 0, t.z);
+        g.scale.setScalar(t.s ?? 1);
+        this.scene.add(g);
+      }
+      return;
+    }
+    if (decor === 'snow') {
+      // 雪の街：白をかぶった針葉樹
+      const trunkMat = new THREE.MeshLambertMaterial({ color: 0x6b4a35 });
+      const leafMat = new THREE.MeshLambertMaterial({ color: 0x2f6b4a });
+      const snowMat = new THREE.MeshLambertMaterial({ color: 0xfbfdff });
+      for (const t of this.map.trees) {
+        const g = new THREE.Group();
+        for (let i = 0; i < 3; i++) {
+          const cone = new THREE.Mesh(new THREE.ConeGeometry(1.7 - i * 0.4, 1.9, 8), leafMat);
+          cone.position.y = 1.9 + i * 1.15;
+          const cap = new THREE.Mesh(new THREE.ConeGeometry(1.55 - i * 0.4, 1.0, 8), snowMat);
+          cap.position.y = 2.35 + i * 1.15;
+          g.add(cone, cap);
+        }
+        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.3, 1.5, 6), trunkMat);
+        trunk.position.y = 0.75;
+        g.add(trunk);
+        g.position.set(t.x, 0, t.z);
+        g.scale.setScalar(t.s ?? 1);
+        this.scene.add(g);
+      }
+      return;
+    }
+    // 昼・夜の街：これまでの木（インスタンス）
     const trunkMat = new THREE.MeshLambertMaterial({ color: 0x8a6240 });
-    const leafMat = new THREE.MeshLambertMaterial({ color: 0x3f9e57 });
-    const leafMat2 = new THREE.MeshLambertMaterial({ color: 0x63c46f });
-    const n = MAP.trees.length;
+    const leafMat = new THREE.MeshLambertMaterial({ color: decor === 'night' ? 0x1f6b3d : 0x3f9e57 });
+    const leafMat2 = new THREE.MeshLambertMaterial({ color: decor === 'night' ? 0x2a8450 : 0x63c46f });
+    const n = this.map.trees.length;
     const trunk = new THREE.InstancedMesh(
       new THREE.CylinderGeometry(0.26, 0.34, 1.8, 6),
       trunkMat,
@@ -1014,15 +1503,16 @@ export class World {
     const leaf2 = new THREE.InstancedMesh(new THREE.ConeGeometry(1.25, 2.0, 8), leafMat2, n);
     const m = new THREE.Matrix4();
     const q = new THREE.Quaternion();
-    const s = new THREE.Vector3();
-    MAP.trees.forEach((t, i) => {
-      s.set(t.s, t.s, t.s);
+    const sz = new THREE.Vector3();
+    this.map.trees.forEach((t, i) => {
+      const sc = t.s ?? 1;
+      sz.set(sc, sc, sc);
       q.identity();
-      m.compose(new THREE.Vector3(t.x, 0.9 * t.s, t.z), q, s);
+      m.compose(new THREE.Vector3(t.x, 0.9 * sc, t.z), q, sz);
       trunk.setMatrixAt(i, m);
-      m.compose(new THREE.Vector3(t.x, 2.5 * t.s, t.z), q, s);
+      m.compose(new THREE.Vector3(t.x, 2.5 * sc, t.z), q, sz);
       leaf1.setMatrixAt(i, m);
-      m.compose(new THREE.Vector3(t.x, 3.7 * t.s, t.z), q, s);
+      m.compose(new THREE.Vector3(t.x, 3.7 * sc, t.z), q, sz);
       leaf2.setMatrixAt(i, m);
     });
     [trunk, leaf1, leaf2].forEach((mesh) => {
@@ -1108,9 +1598,11 @@ export class World {
     // 茂み（隠れ場所）: 半透明になる緑の塊＋足元のリング
     this.bushMeshes = [];
     this.bushMats = [];
-    for (const b of MAP.bushes) {
+    for (const b of this.map.bushes) {
       const g = new THREE.Group();
-      const mat = new THREE.MeshLambertMaterial({ color: 0x2f8f4a, transparent: true });
+      const bushCol =
+        this.theme.decor === 'beach' ? 0x3fae63 : this.theme.decor === 'snow' ? 0x2f6b4a : this.theme.decor === 'night' ? 0x1f6b3d : 0x2f8f4a;
+      const mat = new THREE.MeshLambertMaterial({ color: bushCol, transparent: true });
       for (let i = 0; i < 4; i++) {
         const a = (i / 4) * Math.PI * 2;
         const blob = new THREE.Mesh(new THREE.IcosahedronGeometry(b.r * 0.72, 0), mat);
@@ -1133,60 +1625,304 @@ export class World {
   }
 
   buildProps() {
-    // 街灯（インスタンス）
-    const pts = [];
-    for (const z of [-45, 0, 45]) {
-      for (let x = -70; x <= 70; x += 20) pts.push({ x: x + 3.5, z: z + (z === 0 ? 7.6 : 6.6) });
-      for (let x = -70; x <= 70; x += 20) pts.push({ x: x + 3.5, z: z - (z === 0 ? 7.6 : 6.6) });
-    }
-    const poleMat = new THREE.MeshLambertMaterial({ color: 0x54607a });
-    const pole = new THREE.InstancedMesh(
-      new THREE.CylinderGeometry(0.12, 0.16, 5.2, 6),
-      poleMat,
-      pts.length,
-    );
-    const bulb = new THREE.InstancedMesh(
-      new THREE.BoxGeometry(0.8, 0.3, 0.8),
-      new THREE.MeshBasicMaterial({ color: 0xfff4c8 }),
-      pts.length,
-    );
-    const m = new THREE.Matrix4();
-    pts.forEach((p, i) => {
-      m.makeTranslation(p.x, 2.6, p.z);
-      pole.setMatrixAt(i, m);
-      m.makeTranslation(p.x, 5.3, p.z);
-      bulb.setMatrixAt(i, m);
-    });
-    pole.instanceMatrix.needsUpdate = true;
-    bulb.instanceMatrix.needsUpdate = true;
-    this.scene.add(pole, bulb);
+    const decor = this.theme.decor;
+    const propsAll = this.map.props || [];
 
-    // ベンチ
-    const benchMat = new THREE.MeshLambertMaterial({ color: 0xa87448 });
-    for (const p of [
-      { x: -18, z: 26 }, { x: -26, z: 14 }, { x: -14, z: 20 },
-      { x: 8, z: -30 }, { x: 62, z: -40 }, { x: -62, z: -40 },
-    ]) {
-      const seat = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.2, 0.7), benchMat);
-      seat.position.set(p.x, 0.6, p.z);
-      const back = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.7, 0.16), benchMat);
-      back.position.set(p.x, 0.95, p.z - 0.28);
-      this.scene.add(seat, back);
-    }
-
-    // 街路樹のプランター（広場の彩り）
-    const planterMat = new THREE.MeshLambertMaterial({ color: 0xe7d7b4 });
-    for (const p of [
-      { x: -62, z: -47 }, { x: 62, z: -47 }, { x: 0, z: 62 }, { x: -22, z: -18 },
-    ]) {
-      const pot = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.3, 0.7, 10), planterMat);
-      pot.position.set(p.x, 0.35, p.z);
-      const flower = new THREE.Mesh(
-        new THREE.SphereGeometry(0.9, 8, 6),
-        new THREE.MeshLambertMaterial({ color: COL.red }),
+    if (decor === 'city' || decor === 'night' || decor === 'snow') {
+      // 街灯
+      const pts = [];
+      for (const z of [-45, 0, 45]) {
+        for (let x = -70; x <= 70; x += 20) pts.push({ x: x + 3.5, z: z + (z === 0 ? 7.6 : 6.6) });
+        for (let x = -70; x <= 70; x += 20) pts.push({ x: x + 3.5, z: z - (z === 0 ? 7.6 : 6.6) });
+      }
+      const poleMat = new THREE.MeshLambertMaterial({ color: decor === 'night' ? 0x3c465c : 0x54607a });
+      const pole = new THREE.InstancedMesh(
+        new THREE.CylinderGeometry(0.12, 0.16, 5.2, 6),
+        poleMat,
+        pts.length,
       );
-      flower.position.set(p.x, 1.15, p.z);
-      this.scene.add(pot, flower);
+      const bulbMat = new THREE.MeshBasicMaterial({ color: decor === 'night' ? 0xffe9a0 : 0xfff4c8 });
+      const bulb = new THREE.InstancedMesh(new THREE.BoxGeometry(0.8, 0.3, 0.8), bulbMat, pts.length);
+      const m = new THREE.Matrix4();
+      pts.forEach((p, i) => {
+        m.makeTranslation(p.x, 2.6, p.z);
+        pole.setMatrixAt(i, m);
+        m.makeTranslation(p.x, 5.3, p.z);
+        bulb.setMatrixAt(i, m);
+      });
+      pole.instanceMatrix.needsUpdate = true;
+      bulb.instanceMatrix.needsUpdate = true;
+      this.scene.add(pole, bulb);
+
+      // ベンチ
+      const benchMat = new THREE.MeshLambertMaterial({ color: 0xa87448 });
+      for (const p of [
+        { x: -18, z: 26 }, { x: -26, z: 14 }, { x: -14, z: 20 },
+        { x: 8, z: -30 }, { x: 62, z: -40 }, { x: -62, z: -40 },
+      ]) {
+        const seat = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.2, 0.7), benchMat);
+        seat.position.set(p.x, 0.6, p.z);
+        const back = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.7, 0.16), benchMat);
+        back.position.set(p.x, 0.95, p.z - 0.28);
+        this.scene.add(seat, back);
+      }
+
+      // 街路樹のプランター
+      const planterMat = new THREE.MeshLambertMaterial({ color: 0xe7d7b4 });
+      for (const p of [
+        { x: -62, z: -47 }, { x: 62, z: -47 }, { x: 0, z: 62 }, { x: -22, z: -18 },
+      ]) {
+        const pot = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.3, 0.7, 10), planterMat);
+        pot.position.set(p.x, 0.35, p.z);
+        const flower = new THREE.Mesh(
+          new THREE.SphereGeometry(0.9, 8, 6),
+          new THREE.MeshLambertMaterial({ color: COL.red }),
+        );
+        flower.position.set(p.x, 1.15, p.z);
+        pot.visible = flower.visible = decor !== 'snow';
+        this.scene.add(pot, flower);
+      }
+    }
+
+    // ステージ固有の飾り
+    this.lampGlows = [];
+    for (const p of propsAll) {
+      if (p.kind === 'lamp') {
+        // 夜の街灯（光の玉＋光暈）
+        const pole = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.14, 0.2, p.h, 8),
+          new THREE.MeshLambertMaterial({ color: 0x3c465c }),
+        );
+        pole.position.set(p.x, p.h / 2, p.z);
+        const bulb = new THREE.Mesh(
+          new THREE.SphereGeometry(0.42, 10, 8),
+          new THREE.MeshBasicMaterial({ color: 0xffe9a0 }),
+        );
+        bulb.position.set(p.x, p.h + 0.2, p.z);
+        const halo = new THREE.Sprite(
+          new THREE.SpriteMaterial({
+            map: glowTexture('rgba(255,232,150,0.95)', 'rgba(255,232,150,0)'),
+            transparent: true,
+            depthWrite: false,
+            opacity: 0.85,
+          }),
+        );
+        halo.scale.set(7, 7, 1);
+        halo.position.set(p.x, p.h + 0.3, p.z);
+        this.scene.add(pole, bulb, halo);
+        this.lampGlows.push(bulb, halo);
+      } else if (p.kind === 'parasol') {
+        const pole = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.08, 0.08, 2.6, 6),
+          new THREE.MeshLambertMaterial({ color: 0xf2f2f2 }),
+        );
+        pole.position.set(p.x, 1.3, p.z);
+        const top = new THREE.Mesh(
+          new THREE.ConeGeometry(2.1, 0.9, 12),
+          new THREE.MeshLambertMaterial({ color: p.color ?? 0xff8a4c }),
+        );
+        top.position.set(p.x, 2.8, p.z);
+        this.scene.add(pole, top);
+      } else if (p.kind === 'buoy') {
+        const b = new THREE.Mesh(
+          new THREE.SphereGeometry(0.6, 10, 8),
+          new THREE.MeshLambertMaterial({ color: 0xff6f4c }),
+        );
+        b.position.set(p.x, 0.5, p.z);
+        this.scene.add(b);
+      } else if (p.kind === 'snowman') {
+        const sm = makeSnowman();
+        sm.position.set(p.x, 0, p.z);
+        this.scene.add(sm);
+      } else if (p.kind === 'snowPile') {
+        const pile = new THREE.Mesh(
+          new THREE.SphereGeometry(p.r ?? 3, 12, 8),
+          new THREE.MeshLambertMaterial({ color: 0xfbfdff }),
+        );
+        pile.scale.y = 0.32;
+        pile.position.set(p.x, 0.35, p.z);
+        this.scene.add(pile);
+      }
+    }
+
+    // 雪の街：降る雪
+    if (decor === 'snow') this.buildSnowfall();
+  }
+
+  /** 雪の粒子（上空から降り続ける） */
+  buildSnowfall() {
+    const N = 1400;
+    const pos = new Float32Array(N * 3);
+    const rng = Math.random;
+    for (let i = 0; i < N; i++) {
+      pos[i * 3] = (rng() - 0.5) * 170;
+      pos[i * 3 + 1] = rng() * 46;
+      pos[i * 3 + 2] = (rng() - 0.5) * 170;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    const mat = new THREE.PointsMaterial({
+      color: 0xffffff,
+      size: 0.42,
+      transparent: true,
+      opacity: 0.9,
+      depthWrite: false,
+    });
+    this.snowPoints = new THREE.Points(geo, mat);
+    this.scene.add(this.snowPoints);
+  }
+
+  /** 歩道橋・2F（高所）とスロープ（Build 8） */
+  buildPlatforms() {
+    const highs = this.map.high || [];
+    const ramps = this.map.ramps || [];
+    if (!highs.length && !ramps.length) return;
+    const t = this.theme;
+    const slabMat = new THREE.MeshLambertMaterial({ color: t.platform ?? 0xc8d2e0 });
+    const railColor = t.decor === 'museum' ? 0xd8c48a : 0x9aa7b8;
+    const railMat = new THREE.MeshLambertMaterial({ color: railColor });
+
+    for (const h of highs) {
+      const slab = new THREE.Mesh(new THREE.BoxGeometry(h.w, 0.45, h.d), slabMat);
+      slab.position.set(h.x, h.y - 0.22, h.z);
+      this.scene.add(slab);
+      // 床の模様（博物館は大理石の目地）
+      if (t.decor === 'museum') {
+        for (let x = h.x - h.w / 2 + 4; x < h.x + h.w / 2; x += 8) {
+          const seam = new THREE.Mesh(
+            new THREE.PlaneGeometry(0.15, h.d - 1),
+            new THREE.MeshBasicMaterial({ color: 0xd8cdb8 }),
+          );
+          seam.rotation.x = -Math.PI / 2;
+          seam.position.set(x, h.y + 0.01, h.z);
+          this.scene.add(seam);
+        }
+      }
+      // 支え柱
+      for (const [dx, dz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+        for (const f of [0.34, 0.68]) {
+          const px = h.x + dx * (h.w / 2 - 1.4);
+          const pz = h.z + dz * (h.d / 2 - 1.4) * f;
+          const col = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.32, 0.36, h.y - 0.4, 8),
+            railMat,
+          );
+          col.position.set(px, (h.y - 0.4) / 2, pz);
+          this.scene.add(col);
+        }
+      }
+      for (const seg of railingSegments(h, ramps)) {
+        this.buildRailing(seg.x0, seg.z0, seg.x1, seg.z1, h.y, railMat);
+      }
+    }
+
+    for (const r of ramps) this.buildRamp(r, slabMat, railMat);
+  }
+
+  buildRailing(x0, z0, x1, z1, y, mat) {
+    const len = Math.hypot(x1 - x0, z1 - z0);
+    if (len < 0.6) return;
+    const n = Math.max(1, Math.round(len / 3));
+    for (let i = 0; i <= n; i++) {
+      const k = i / n;
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.05, 0.16), mat);
+      post.position.set(x0 + (x1 - x0) * k, y + 0.52, z0 + (z1 - z0) * k);
+      this.scene.add(post);
+    }
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(len, 0.12, 0.12), mat);
+    bar.position.set((x0 + x1) / 2, y + 1.02, (z0 + z1) / 2);
+    bar.rotation.y = -Math.atan2(z1 - z0, x1 - x0);
+    this.scene.add(bar);
+  }
+
+  buildRamp(r, slabMat, railMat) {
+    const along = r.axis === 'x' ? r.w : r.d;
+    const across = r.axis === 'x' ? r.d : r.w;
+    const angle = Math.atan2(r.y1 - r.y0, along);
+    const dir = r.dir === -1 ? 1 : -1; // 回転の向き
+    const g = new THREE.Group();
+    const slab = new THREE.Mesh(new THREE.BoxGeometry(along, 0.4, across), slabMat);
+    g.add(slab);
+    // 側面の手すり（板の上に沿わせる）
+    for (const side of [-1, 1]) {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(along, 0.12, 0.12), railMat);
+      rail.position.set(0, 0.95, side * (across / 2 - 0.15));
+      g.add(rail);
+      for (let i = 0; i <= 4; i++) {
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.9, 0.14), railMat);
+        post.position.set(-along / 2 + (i / 4) * along, 0.5, side * (across / 2 - 0.15));
+        g.add(post);
+      }
+    }
+    g.position.set(r.x, (r.y0 + r.y1) / 2, r.z);
+    if (r.axis === 'x') g.rotation.z = angle * dir;
+    else g.rotation.x = -(angle * dir);
+    this.scene.add(g);
+  }
+
+  /** ステージ固有の大きな飾り（飛行機・レーザー・夜の星） */
+  buildStageDecor() {
+    const decor = this.theme.decor;
+    this.laserMeshes = [];
+    if (decor === 'night') {
+      // 星
+      const N = 420;
+      const pos = new Float32Array(N * 3);
+      const rng = mulberry32(0x51a5);
+      for (let i = 0; i < N; i++) {
+        const a = rng() * Math.PI * 2;
+        const r = 120 + rng() * 120;
+        pos[i * 3] = Math.cos(a) * r;
+        pos[i * 3 + 1] = 40 + rng() * 90;
+        pos[i * 3 + 2] = Math.sin(a) * r;
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      const stars = new THREE.Points(
+        geo,
+        new THREE.PointsMaterial({ color: 0xffffff, size: 1.1, transparent: true, opacity: 0.9 }),
+      );
+      this.scene.add(stars);
+    }
+    if (decor === 'beach') {
+      this.airplaneGroup = buildAirplane();
+      this.airplaneGroup.visible = false;
+      this.scene.add(this.airplaneGroup);
+      const sh = new THREE.Mesh(
+        new THREE.CircleGeometry(1, 28),
+        new THREE.MeshBasicMaterial({ color: 0x1a3a4a, transparent: true, opacity: 0.26 }),
+      );
+      sh.rotation.x = -Math.PI / 2;
+      sh.scale.set(26, 12, 1);
+      sh.position.y = 0.12;
+      sh.visible = false;
+      this.airplaneShadow = sh;
+      this.scene.add(sh);
+    }
+    if (decor === 'museum') {
+      for (const l of this.map.lasers || []) {
+        const len = Math.hypot(l.x2 - l.x1, l.z2 - l.z1);
+        const geo = new THREE.BoxGeometry(len, 0.09, 0.09);
+        const mat = new THREE.MeshBasicMaterial({
+          color: 0xff2f3f,
+          transparent: true,
+          opacity: 0.9,
+        });
+        const beam = new THREE.Mesh(geo, mat);
+        beam.position.set((l.x1 + l.x2) / 2, 1.05, (l.z1 + l.z2) / 2);
+        beam.rotation.y = -Math.atan2(l.z2 - l.z1, l.x2 - l.x1);
+        this.scene.add(beam);
+        // 発光体（両端の小さな赤い玉）
+        const a = new THREE.Mesh(
+          new THREE.SphereGeometry(0.16, 8, 6),
+          new THREE.MeshBasicMaterial({ color: 0xff5a66 }),
+        );
+        a.position.set(l.x1, 1.05, l.z1);
+        const b = a.clone();
+        b.position.set(l.x2, 1.05, l.z2);
+        this.scene.add(a, b);
+        this.laserMeshes.push({ beam, def: l, ends: [a, b] });
+      }
     }
   }
 
@@ -1475,6 +2211,15 @@ export class World {
 
     g.add(shadow, alert);
 
+    // Build 8: 雪の街で「かくれる」と雪だるまに化ける（同じ位置に差し替え）
+    const snowman = makeSnowman();
+    snowman.scale.setScalar(0.82);
+    snowman.visible = false;
+    g.add(snowman);
+    const dressParts = g.children.filter(
+      (o) => o !== tag && o !== shadow && o !== alert && o !== rescueRing && o !== carry && o !== snowman,
+    );
+
     g.userData = {
       parts,
       carry,
@@ -1482,6 +2227,8 @@ export class World {
       tag,
       tagText,
       rescueRing,
+      snowman,
+      dressParts,
       look: isCop ? 'cop' : 'thief',
       mats: collectMats(g),
     };
@@ -1536,6 +2283,7 @@ export class World {
   }
 
   update(game, dt) {
+    if (game.map && game.map.id !== this.stageId) this.loadStage(game.map);
     if (game !== this.game) this.setGame(game);
     this.t += dt;
 
@@ -1549,22 +2297,25 @@ export class World {
       this.snapCamera();
     }
     this._inJailView = jailView;
+    const fogNear = this.theme.fogNear ?? 95;
+    const fogFar = this.theme.fogFar ?? 210;
     if (this.view === 'map') {
       this.scene.fog.near = 420;
       this.scene.fog.far = 900;
     } else if (jailView) {
-      this.scene.fog.near = 120;
-      this.scene.fog.far = 320;
+      this.scene.fog.near = fogNear + 25;
+      this.scene.fog.far = fogFar + 110;
     } else {
-      this.scene.fog.near = 95;
-      this.scene.fog.far = 215;
+      this.scene.fog.near = fogNear;
+      this.scene.fog.far = fogFar;
     }
 
     const player = game.player;
     for (const a of game.agents) {
       const g = this.chars.get(a.id);
       if (!g) continue;
-      g.position.set(a.x, 0, a.z);
+      // Build 8: 歩道橋の上・2F ではその高さに立たせる
+      g.position.set(a.x, a.y || 0, a.z);
       // Build 7: 進行方向の切り替わりを数フレームかけて回す。
       // （a.dir は瞬間的に 180° 反ることがあり、そのまま入れるとキャラが"バッ"と反転して見えていた）
       const wantDir = a.dir;
@@ -1578,7 +2329,11 @@ export class World {
         : Math.sin(this.t * 2.2 + a.id) * 0.012;
       // 牢屋の中は床が少し高いので、収容中（拘束中）は足元を床の上に乗せる
       const confined = a.state === 'jailed' || a.state === 'detained';
-      g.position.y = (confined ? 0.2 : 0) + Math.abs(bob);
+      g.position.y = (a.y || 0) + (confined ? 0.2 : 0) + Math.abs(bob);
+      // 雪の街の「かくれる」＝雪だるまの姿
+      const dressed = a.disguise === 'snowman';
+      if (g.userData.snowman) g.userData.snowman.visible = dressed;
+      if (g.userData.dressParts) for (const o of g.userData.dressParts) o.visible = !dressed;
       if (parts.legL) parts.legL.rotation.x = swing;
       if (parts.legR) parts.legR.rotation.x = -swing;
       if (parts.armL) parts.armL.rotation.x = -swing * 0.8;
@@ -1649,7 +2404,7 @@ export class World {
       if (!mesh) continue;
       if (t.state === 'vault') {
         mesh.visible = true;
-        mesh.position.set(t.x, 0, t.z);
+        mesh.position.set(t.x, t.y || 0, t.z);
       } else {
         mesh.visible = false;
       }
@@ -1726,7 +2481,7 @@ export class World {
     if (this.bushMats) {
       const p = game.player;
       for (let i = 0; i < this.bushMeshes.length; i++) {
-        const b = MAP.bushes[i];
+        const b = this.map.bushes[i];
         const inside = p && p.hidden && Math.hypot(p.x - b.x, p.z - b.z) < b.r + 1.0;
         const opacity = inside ? 0.42 : 1;
         const entry = this.bushMats[i];
@@ -1783,8 +2538,8 @@ export class World {
       const show = player.carrying != null && player.state === 'free' && this.view !== 'map';
       this.carryGuide.visible = show;
       if (show) {
-        const gx = MAP.gate.x - player.x;
-        const gz = MAP.gate.z - player.z;
+        const gx = this.map.gate.x - player.x;
+        const gz = this.map.gate.z - player.z;
         const d = Math.hypot(gx, gz) || 1;
         const ahead = Math.min(2.4, Math.max(1.3, d * 0.32));
         this.carryGuide.position.set(
@@ -1797,6 +2552,8 @@ export class World {
       }
     }
 
+    this.updateStageFx(game, dt);
+
     // Build 4: 建物の遮りを透かす（ビルの裏でも自キャラを見失わない）
     this.updateOcclusion(player);
 
@@ -1804,9 +2561,72 @@ export class World {
     this.updateCamera(player, dt);
   }
 
+  /** Build 8: ステージの動く演出（飛行機・レーザー・雪・停電の明かり） */
+  updateStageFx(game, dt) {
+    // 夜の停電：街灯を消し、明かりを落とす
+    if (this.theme.decor === 'night') {
+      const off = !!game.blackout;
+      for (const mesh of this.lampGlows || []) {
+        if (mesh.material && mesh.material.color && mesh.material.type === 'MeshBasicMaterial') {
+          mesh.material.color.setHex(off ? 0x2a2a33 : 0xffe9a0);
+        } else if (mesh.material) {
+          mesh.material.opacity = off ? 0 : 0.85;
+        }
+      }
+      if (this.sunLight) {
+        const base = this.theme.sunIntensity ?? 1;
+        this.sunLight.intensity = off ? base * 0.35 : base;
+      }
+      if (this.hemi) {
+        const base = this.theme.hemi ?? 1;
+        this.hemi.intensity = off ? base * 0.45 : base;
+      }
+    }
+
+    // 海辺：大きなリゾート機と、地面を走る影
+    if (this.airplaneGroup) {
+      const st = game.airplane || airplaneState(game.t, (this.map.gimmick || {}).airplane);
+      this.airplaneGroup.visible = !!st;
+      if (st) {
+        this.airplaneGroup.position.set(st.x, st.y + Math.sin(this.t * 1.6) * 0.5, st.z);
+        this.airplaneGroup.rotation.z = Math.sin(this.t * 0.9) * 0.05;
+        this.airplaneGroup.rotation.y = Math.PI;
+      }
+      if (this.airplaneShadow) {
+        this.airplaneShadow.visible = !!st;
+        if (st) this.airplaneShadow.position.set(st.shadowX, 0.12, st.shadowZ);
+      }
+    }
+
+    // 博物館：赤外線の点滅
+    for (const l of this.laserMeshes || []) {
+      const on = laserActive(l.def, game.t);
+      l.beam.visible = on;
+      if (on) l.beam.material.opacity = 0.75 + Math.sin(this.t * 18) * 0.2;
+      for (const e of l.ends) e.visible = true;
+      for (const e of l.ends) e.material.color.setHex(on ? 0xff2f3f : 0x77202a);
+    }
+
+    // 雪：ゆっくり降らせる
+    if (this.snowPoints) {
+      const pos = this.snowPoints.geometry.attributes.position;
+      const arr = pos.array;
+      for (let i = 0; i < arr.length; i += 3) {
+        arr[i + 1] -= dt * (3.2 + ((i / 3) % 5) * 0.5);
+        arr[i] += dt * 0.9;
+        if (arr[i + 1] < 0) {
+          arr[i + 1] = 44;
+          arr[i] = (Math.random() - 0.5) * 170;
+          arr[i + 2] = (Math.random() - 0.5) * 170;
+        }
+      }
+      pos.needsUpdate = true;
+    }
+  }
+
   /** 牢屋ビューのパン（スティック入力 −1..1 をフレームごとに渡す） */
   panLookBy(dx, dz) {
-    const b = MAP.bounds;
+    const b = this.map.bounds;
     const pad = 6;
     const clampV = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
     this.lookPan.x = clampV(this.lookPan.x + dx, b.minX + pad, b.maxX - pad);
@@ -1817,7 +2637,7 @@ export class World {
   /** 牢屋ビューを牢屋の真上に戻す */
   centerJailView() {
     // 牢屋を画面の中央寄り（少し右）に置き、左側のHUDと重ならないようにする
-    this.lookPan = { x: MAP.jail.x - 10, z: MAP.jail.z - 4 };
+    this.lookPan = { x: this.map.jail.x - 10, z: this.map.jail.z - 4 };
     this._inJailView = true; // 手動で合わせた位置を次のフレームで上書きしない
     return this.lookPan;
   }
@@ -1865,10 +2685,10 @@ export class World {
     const cam = new THREE.PerspectiveCamera(this.camera.fov, aspect, 0.5, 2000);
     const focus = new THREE.Vector3(0, 0, 14);
     const corners = [
-      [MAP.bounds.minX - 1, MAP.bounds.minZ - 1],
-      [MAP.bounds.maxX + 1, MAP.bounds.minZ - 1],
-      [MAP.bounds.minX - 1, MAP.bounds.maxZ + 1],
-      [MAP.bounds.maxX + 1, MAP.bounds.maxZ + 1],
+      [this.map.bounds.minX - 1, this.map.bounds.minZ - 1],
+      [this.map.bounds.maxX + 1, this.map.bounds.minZ - 1],
+      [this.map.bounds.minX - 1, this.map.bounds.maxZ + 1],
+      [this.map.bounds.maxX + 1, this.map.bounds.maxZ + 1],
     ];
     const v = new THREE.Vector3();
     let lo = 50;

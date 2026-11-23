@@ -52,6 +52,13 @@ export function pickSfx(e, playerTeam = null) {
       return 'hide';
     case 'search':
       return 'search';
+    // Build 8: 博物館の赤外線警報・海辺の飛行機・夜の停電
+    case 'alarm':
+      return 'alarm';
+    case 'airplane':
+      return 'plane';
+    case 'blackout':
+      return 'blackout';
     case 'whistle':
       return 'whistle';
     case 'end': {
@@ -472,6 +479,23 @@ export class AudioEngine {
         this.noise({ dur: 0.18, gain: 0.06, hp: 1500, lp: 9000 });
         this.tone(1320, { type: 'sine', gain: 0.09, dur: 0.16, at: 0.2 });
         this.tone(990, { type: 'sine', gain: 0.07, dur: 0.14, at: 0.26 });
+        break;
+      case 'alarm':
+        // 博物館の赤外線警報（高いブザーを2回）
+        for (let i = 0; i < 2; i++) {
+          this.tone(1420, { type: 'square', gain: 0.1, dur: 0.14, at: i * 0.24 });
+          this.tone(1060, { type: 'square', gain: 0.1, dur: 0.14, at: i * 0.24 + 0.12 });
+        }
+        this.noise({ dur: 0.3, gain: 0.05, hp: 1400 });
+        break;
+      case 'plane':
+        // 低空を渡るリゾート機（低いジェット音）
+        this.noise({ dur: 2.4, gain: 0.07, lp: 1100, sweepTo: 480 });
+        this.tone(82, { to: 58, type: 'sine', gain: 0.08, dur: 2.1 });
+        break;
+      case 'blackout':
+        this.tone(180, { to: 70, type: 'sine', gain: 0.1, dur: 0.4 });
+        this.noise({ dur: 0.25, gain: 0.04, lp: 900 });
         break;
       case 'whistle':
         this.tone(1500, { to: 2100, type: 'sine', gain: 0.1, dur: 0.12 });

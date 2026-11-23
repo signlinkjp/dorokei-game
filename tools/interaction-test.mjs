@@ -31,7 +31,7 @@ const page = await browser.newPage({ viewport: { width: 900, height: 600 } });
 const errors = [];
 page.on('pageerror', (e) => errors.push(e.message));
 
-await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: 'load' });
+await page.goto(`http://127.0.0.1:${port}/?splash=0`, { waitUntil: "load" });
 await page.waitForTimeout(1400);
 
 // Build 6: 退避用ヘルパー。警察と泥棒を同じ座標にまとめて置くと、その場で確保が起きて
@@ -76,24 +76,32 @@ out.title = await page.evaluate(() => ({
     id: b.dataset.stage,
     active: b.classList.contains('active'),
     coming: b.classList.contains('coming'),
+    locked: b.dataset.locked === '1',
     label: b.querySelector('b')?.textContent,
   })),
   lang: document.documentElement.lang,
 }));
 check(out.title.logo === 'DOROKEI', 'ロゴが DOROKEI でない');
 check(out.title.start, 'スタートボタンがない');
-check(out.title.stages.length >= 3, 'ステージ選択枠が足りない');
+check(out.title.stages.length === 5, 'ステージ選択枠が足りない');
 check(out.title.stages.find((s) => s.id === 'city')?.active, 'City が選択されていない');
-check(out.title.stages.some((s) => s.coming), 'Coming Soon のステージがない');
+check(
+  out.title.stages.filter((s) => s.locked).length === 4,
+  'PRO のステージがロックされていない',
+);
 
-// ---- ステージ（準備中を押すと説明が出る） --------------------------------
-await page.click('#stageGrid .stage-card.coming');
-await page.waitForTimeout(200);
-out.stageNote = await page.evaluate(() => ({
-  visible: !document.getElementById('stageNote').classList.contains('hidden'),
-  text: document.getElementById('stageNote').textContent,
+// ---- ステージ（ロック中を押すと PRO のシートが出る） ----------------------
+await page.click('#stageGrid .stage-card.locked');
+await page.waitForTimeout(250);
+out.proSheet = await page.evaluate(() => ({
+  open: !document.getElementById('proModal').classList.contains('hidden'),
+  stages: document.querySelectorAll('#proStageList li').length,
+  price: document.getElementById('proPrice')?.textContent,
 }));
-check(out.stageNote.visible, '準備中ステージの説明が出ない');
+check(out.proSheet.open && out.proSheet.stages === 4, 'PRO のシートが開かない');
+check(/¥|\$|€/.test(out.proSheet.price || ''), 'PRO の価格が出ない');
+await page.click('#proClose');
+await page.waitForTimeout(200);
 
 // ---- あそびかたモーダル ---------------------------------------------------
 await page.click('#howtoBtn');
@@ -958,7 +966,7 @@ check(out.build6.arrest.jailed && out.build6.arrest.gained === 1, '触れてい�
 check(Math.abs(out.build6.arrest.cooldown - 2) < 0.01, `確保クールタイムが2秒でない (${out.build6.arrest.cooldown})`);
 check(out.build6.win.phase === 'ended' && out.build6.win.winner === 'cops', 'スパイだけ残っても試合が終わらない');
 check(/スパイ/.test(out.build6.win.reason), `決着の理由が分からない (${out.build6.win.reason})`);
-check(/Build 7/.test(out.build6.versionLabel), `タイトルのビルド表記が Build 7 でない (${out.build6.versionLabel})`);
+check(/Build \d+/.test(out.build6.versionLabel), `タイトルのビルド表記がない (${out.build6.versionLabel})`);
 check(out.build6.audioRebuilt && out.build6.ctxState === 'running', '時計が止まったままの音を作り直せない');
 await page.evaluate(() => window.__dorokei.freeze(false));
 

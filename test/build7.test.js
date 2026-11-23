@@ -408,14 +408,17 @@ test('AI: 全員 CPU で通しても、その場での往復（バタつき）�
 });
 
 // ---- 6. Build 7 の出荷準備 ------------------------------------------------
-test('Build 7 のビルド番号（pbxproj 2箇所と index.html 表記）', () => {
+test('ビルド番号は pbxproj の2箇所と index.html の表記が一致している', () => {
+  // Build 8 以降はビルドごとに番号が上がるので、固定値ではなく
+  // 「2箇所が同じ」「index.html の Build N がその番号」を見る。
   const pbx = read('ios/App/App.xcodeproj/project.pbxproj');
   const versions = [...pbx.matchAll(/CURRENT_PROJECT_VERSION = (\d+);/g)].map((m) => Number(m[1]));
   assert.equal(versions.length, 2, 'ビルド番号の指定が2箇所でない');
-  assert.deepEqual(versions, [7, 7], 'ビルド番号が7になっていない');
+  assert.equal(versions[0], versions[1], 'ビルド番号が2箇所でずれている');
+  assert.ok(versions[0] >= 7, `ビルド番号が古い (${versions[0]})`);
   assert.match(pbx, /MARKETING_VERSION = 1\.0\.0;/);
   const html = read('www/index.html');
-  assert.match(html, /Build 7/);
+  assert.match(html, new RegExp(`Build ${versions[0]}`), 'index.html のビルド表記が古い');
   assert.ok(!/Build 6/.test(html), 'Build 6 の表記が残っている');
 });
 

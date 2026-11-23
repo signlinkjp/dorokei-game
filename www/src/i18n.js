@@ -24,6 +24,15 @@ export const DEFAULT_LANG = 'ja';
 // 各キー: { ja, en, ko?, zhHans?, zhHant? }
 export const STRINGS = {
   'title.sub': { ja: 'ドロケー × 人狼', en: 'Cops & Robbers × Hidden Spies' },
+  // Build 8: 起動時のオープニング
+  'splash.tagline': {
+    ja: '追うか、盗むか、欺くか。',
+    en: 'Chase. Steal. Deceive.',
+    ko: '쫓을까, 훔칠까, 속일까.',
+    'zh-Hans': '追、偷，还是骗？',
+    'zh-Hant': '追、偷，還是騙？',
+  },
+  'splash.tap': { ja: 'TAP TO START', en: 'TAP TO START' },
   'title.catch': {
     ja: '警官から逃げて、お宝をすべて盗み出せ。<br />でも ── 仲間の中に、スパイがいる。',
     en: 'Steal every treasure and escape the cops.<br />But one of your own crew may be a spy.',
@@ -71,6 +80,36 @@ export const STRINGS = {
     ja: '次のビルドで追加予定。ステージごとの建物と仕掛けを用意しています。',
     en: 'Coming in a later build, each with its own buildings and tricks.',
   },
+  // ---- Build 8: ステージ選択と DOROKEI PRO ----
+  'stage.pro': { ja: 'PRO', en: 'PRO' },
+  'stage.locked': { ja: '🔒 PRO', en: '🔒 PRO' },
+  'stage.lockedNote': {
+    ja: '🔒 {name} は DOROKEI PRO で開放されます。',
+    en: '🔒 {name} unlocks with DOROKEI PRO.',
+  },
+  'stage.play': { ja: 'この街で遊ぶ', en: 'Play this stage' },
+  'pro.lead': { ja: '4つの街を、まるごと。', en: 'Four more cities, all yours.' },
+  'pro.once': { ja: '買い切り・ずっと遊べる', en: 'One-time purchase · yours forever' },
+  'pro.buy': { ja: 'PRO を購入する', en: 'Unlock PRO' },
+  'pro.restore': { ja: '購入を復元', en: 'Restore purchase' },
+  'pro.note': {
+    ja: '昼の街はこれからも無料で遊べます。',
+    en: 'Day City stays free, forever.',
+  },
+  'pro.busy': { ja: 'App Store と通信中…', en: 'Talking to the App Store…' },
+  'pro.success': { ja: 'PRO を購入しました。4つの街が遊べます！', en: 'PRO unlocked. All four stages are open!' },
+  'pro.restored': { ja: '購入を復元しました。', en: 'Purchase restored.' },
+  'pro.nothing': { ja: 'この Apple ID には購入が見つかりませんでした。', en: 'No purchase found for this Apple ID.' },
+  'pro.pending': { ja: '購入の承認待ちです。承認されると開放されます。', en: 'Purchase pending approval.' },
+  'pro.preview': {
+    ja: 'プレビュー版のため、課金なしで開放しました。',
+    en: 'Preview build — unlocked without a purchase.',
+  },
+  'pro.unavailable': {
+    ja: 'このビルドでは購入を利用できません（StoreKit プラグインなし）。',
+    en: 'Purchases are unavailable in this build (no StoreKit plugin).',
+  },
+  'pro.failed': { ja: '購入を完了できませんでした。', en: 'The purchase did not complete.' },
   'role.label': { ja: 'あなたの役', en: 'Your role' },
   'role.auto': { ja: 'おまかせ', en: 'Auto' },
   'role.cop': { ja: '👮 警察', en: '👮 Cop' },
@@ -201,6 +240,16 @@ export const STRINGS = {
   'result.home': { ja: 'タイトルへ', en: 'Title' },
   'settings.title': { ja: '設定', en: 'Settings' },
   'settings.time': { ja: '制限時間', en: 'Time limit' },
+  'settings.control': { ja: '操作方法', en: 'Movement' },
+  'control.stick': { ja: 'スティック', en: 'Fixed stick' },
+  'control.touch': { ja: '画面タッチ', en: 'Free touch' },
+  'control.stickShort': { ja: 'スティック', en: 'Stick' },
+  'control.touchShort': { ja: '画面タッチ', en: 'Touch' },
+  'control.current': { ja: '操作方法：{mode}', en: 'Movement: {mode}' },
+  'control.hint': {
+    ja: '画面タッチは、ゲーム画面の好きな場所を押してドラッグで移動します。',
+    en: 'Free touch: press anywhere on the game screen and drag to move.',
+  },
   'settings.sound': { ja: 'サウンド', en: 'Sound' },
   'settings.hint': { ja: '役ヒント表示', en: 'Role hint' },
   'settings.soundOn': { ja: 'ON', en: 'ON' },

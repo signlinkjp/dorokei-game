@@ -6,7 +6,16 @@ import { Game, ROLE, MAP, CFG, splitTeams, treasureCountFor, spyNameKey, spyDesc
 import { World } from './render.js';
 import { Minimap } from './minimap.js';
 import { AudioEngine, pickSfx } from './audio.js';
-import { STAGES, DEFAULT_STAGE, isStagePlayable } from './stages.js';
+import {
+  STAGES,
+  DEFAULT_STAGE,
+  isStagePlayable,
+  isStagePro,
+  canPlayStage,
+  PRO_PRODUCT_ID,
+  PRO_FALLBACK_PRICE,
+} from './stages.js';
+import * as iap from './iap.js';
 import { LANGS, DEFAULT_LANG, t, applyI18n } from './i18n.js';
 
 const $ = (id) => document.getElementById(id);
@@ -70,6 +79,11 @@ const ui = {
   treasureNotice: $('treasureNotice'),
   stick: $('stick'),
   knob: $('stickKnob'),
+  touchPad: $('touchPad'),
+  touchKnob: $('touchKnob'),
+  controlPick: $('controlPick'),
+  pauseControl: $('pauseControl'),
+  pauseControlLabel: $('pauseControlLabel'),
   actionBtn: $('actionBtn'),
   startBtn: $('startBtn'),
   againBtn: $('againBtn'),
@@ -80,6 +94,13 @@ const ui = {
   resultStats: $('resultStats'),
   stageGrid: $('stageGrid'),
   stageNote: $('stageNote'),
+  proModal: $('proModal'),
+  proClose: $('proClose'),
+  proBuy: $('proBuy'),
+  proRestore: $('proRestore'),
+  proMsg: $('proMsg'),
+  proPrice: $('proPrice'),
+  proStageList: $('proStageList'),
   modal: $('modal'),
   modalClose: $('modalClose'),
   langSelect: $('langSelect'),
@@ -105,6 +126,54 @@ const ui = {
   pauseRoleMission: $('pauseRoleMission'),
 };
 
+// ---- Build 8: 起動時のオープニング ---------------------------------------
+// 約1.8秒のアニメーション。画面のどこかをタップすればすぐ閉じる（待たせない）。
+// デモ・スクリーンショット（?demo=1 / ?chars=1）と ?splash=0 では最初から出さない。
+const splashEl = $('splash');
+let splashTimer = null;
+
+function dismissSplash() {
+  if (!splashEl || splashEl.dataset.done === '1') return false;
+  splashEl.dataset.done = '1';
+  splashEl.classList.add('out');
+  if (splashTimer) clearTimeout(splashTimer);
+  setTimeout(() => {
+    splashEl.classList.add('hidden');
+    splashEl.classList.remove('out');
+  }, 340);
+  return true;
+}
+
+function startSplash() {
+  if (!splashEl) return;
+  const q = new URLSearchParams(location.search);
+  const skip = !!q.get('demo') || !!q.get('chars') || q.get('splash') === '0';
+  if (skip) {
+    splashEl.dataset.done = '1';
+    splashEl.classList.add('hidden');
+    return;
+  }
+  splashEl.addEventListener('pointerdown', dismissSplash, { passive: true });
+  window.addEventListener(
+    'keydown',
+    (e) => {
+      if (splashEl.dataset.done !== '1' && (e.code === 'Space' || e.code === 'Enter' || e.code === 'Escape')) {
+        dismissSplash();
+      }
+    },
+    { passive: true },
+  );
+  // 最初の1フレームが描かれてから数え始める（重い初期化の間に消えてしまわないように）
+  const arm = () => {
+    splashTimer = setTimeout(dismissSplash, 1850);
+  };
+  if (typeof requestAnimationFrame === 'function') {
+    requestAnimationFrame(() => requestAnimationFrame(arm));
+  } else {
+    arm();
+  }
+}
+
 // ---- 設定（端末内に保存） -------------------------------------------------
 const STORE_KEY = 'dorokei.settings.v1';
 const DEFAULTS = {
@@ -118,6 +187,8 @@ const DEFAULTS = {
   playerSpy: 'random',
   // Build 6: スティック上の紫の説明バナー（役ヒント）を出すか。初期値は ON。
   spyHint: true,
+  // Build 8: 操作方法（'stick' = 固定スティック / 'touch' = 画面タッチ）
+  controlMode: 'stick',
 };
 
 function loadSettings() {
@@ -181,6 +252,9 @@ window.addEventListener('pageshow', onForeground);
 window.addEventListener('focus', onForeground);
 
 let game = null;
+// Build 8: DOROKEI PRO の権利（端末に保存した最後の答えから始める）
+let proEntitled = iap.initialEntitlement();
+let pendingStage = null;
 let mode = 'title'; // title | playing | ended
 let shownEvents = 0;
 let eventTimer = 0;
@@ -339,14 +413,16 @@ function buildLangSelect() {
 function renderStageCards() {
   ui.stageGrid.innerHTML = '';
   for (const s of STAGES) {
+    const unlocked = canPlayStage(proEntitled, s.id);
     const b = document.createElement('button');
     b.type = 'button';
-    b.className = `stage-card${s.available ? '' : ' coming'}${settings.stage === s.id ? ' active' : ''}`;
+    b.className = `stage-card${s.available ? '' : ' coming'}${settings.stage === s.id ? ' active' : ''}${unlocked ? '' : ' locked'}${s.pro && proEntitled ? ' pro-open' : ''}`;
     b.dataset.stage = s.id;
+    b.dataset.locked = unlocked ? '0' : '1';
     const sub = s.available
       ? lang() === 'ja'
-        ? s.tagline
-        : s.taglineEn
+        ? s.gimmick || s.tagline
+        : s.gimmickEn || s.taglineEn
       : t('stage.comingSoon', lang());
     const emoji = document.createElement('span');
     emoji.className = 'stage-emoji';
@@ -356,7 +432,13 @@ function renderStageCards() {
     const bSub = document.createElement('small');
     bSub.textContent = sub;
     b.append(emoji, bName, bSub);
-    if (s.available) b.title = lang() === 'ja' ? s.desc : s.descEn;
+    if (s.pro) {
+      const badge = document.createElement('span');
+      badge.className = 'lock-badge';
+      badge.textContent = unlocked ? 'PRO' : '🔒 PRO';
+      b.appendChild(badge);
+    }
+    b.title = lang() === 'ja' ? s.desc : s.descEn;
     ui.stageGrid.appendChild(b);
   }
   renderSizeNote();
@@ -421,6 +503,130 @@ function openModal(name) {
 function closeModal() {
   ui.modal.classList.add('hidden');
 }
+// ---- Build 8: DOROKEI PRO（ステージの解放） -------------------------------
+let proPriceLabel = PRO_FALLBACK_PRICE;
+
+function proSetMsg(text, ok = false) {
+  if (!ui.proMsg) return;
+  ui.proMsg.textContent = text || '';
+  ui.proMsg.className = `pro-msg${ok ? ' ok' : ''}`;
+}
+
+function fillProStageList() {
+  if (!ui.proStageList) return;
+  ui.proStageList.innerHTML = '';
+  for (const st of STAGES.filter((x) => x.pro)) {
+    const li = document.createElement('li');
+    const em = document.createElement('span');
+    em.textContent = st.emoji;
+    const nm = document.createElement('b');
+    nm.textContent = stageName(st);
+    const tag = document.createElement('small');
+    tag.textContent = lang() === 'ja' ? st.tagline : st.taglineEn;
+    li.append(em, nm, tag);
+    ui.proStageList.appendChild(li);
+  }
+}
+
+function openProModal(stageId = null) {
+  pendingStage = stageId || (isStagePro(settings.stage) ? settings.stage : null);
+  fillProStageList();
+  ui.proPrice.textContent = proPriceLabel;
+  proSetMsg('');
+  ui.proModal.classList.remove('hidden');
+  applyI18n(ui.proModal, lang());
+  audio.play('tap');
+  // 価格は StoreKit の表示価格が正（取れなければ ¥300）
+  iap.loadPrice().then((p) => {
+    if (p && p.price) {
+      proPriceLabel = p.price;
+      ui.proPrice.textContent = p.price;
+    }
+  });
+}
+
+function closeProModal() {
+  ui.proModal.classList.add('hidden');
+  proSetMsg('');
+}
+
+/** 購入できたら、開こうとしていた街を選んでタイトルに戻す */
+function unlockPro() {
+  proEntitled = true;
+  renderStageCards();
+  if (pendingStage && canPlayStage(true, pendingStage)) {
+    settings.stage = pendingStage;
+    saveSettings();
+    renderStageCards();
+  }
+}
+
+async function doPurchase() {
+  ui.proBuy.disabled = true;
+  proSetMsg(t('pro.busy', lang()));
+  const r = await iap.purchase();
+  ui.proBuy.disabled = false;
+  if (r.status === 'success') {
+    unlockPro();
+    proSetMsg(t('pro.success', lang()), true);
+    audio.play('win');
+    setTimeout(() => closeProModal(), 1400);
+    return;
+  }
+  if (r.status === 'preview') {
+    unlockPro();
+    proSetMsg(t('pro.preview', lang()), true);
+    audio.play('win');
+    setTimeout(() => closeProModal(), 1400);
+    return;
+  }
+  if (r.status === 'cancelled') {
+    proSetMsg('');
+    return;
+  }
+  if (r.status === 'pending') {
+    proSetMsg(t('pro.pending', lang()));
+
+    return;
+  }
+  if (r.status === 'unavailable') {
+    proSetMsg(t('pro.unavailable', lang()));
+    return;
+  }
+  proSetMsg(`${t('pro.failed', lang())} ${iap.diagnostic()}`.trim());
+}
+
+async function doRestore() {
+  ui.proRestore.disabled = true;
+  proSetMsg(t('pro.busy', lang()));
+  const r = await iap.restore();
+  ui.proRestore.disabled = false;
+  if (r.status === 'restored') {
+    unlockPro();
+    proSetMsg(t('pro.restored', lang()), true);
+    audio.play('win');
+    setTimeout(() => closeProModal(), 1400);
+  } else if (r.status === 'preview') {
+    unlockPro();
+    proSetMsg(t('pro.preview', lang()), true);
+    setTimeout(() => closeProModal(), 1400);
+  } else if (r.status === 'nothing') {
+    proSetMsg(t('pro.nothing', lang()));
+  } else if (r.status === 'unavailable') {
+    proSetMsg(t('pro.unavailable', lang()));
+  } else {
+    proSetMsg(`${t('pro.failed', lang())} ${iap.diagnostic()}`.trim());
+  }
+}
+
+if (ui.proClose) ui.proClose.addEventListener('click', closeProModal);
+if (ui.proModal) {
+  ui.proModal.addEventListener('click', (e) => {
+    if (e.target === ui.proModal) closeProModal();
+  });
+}
+if (ui.proBuy) ui.proBuy.addEventListener('click', doPurchase);
+if (ui.proRestore) ui.proRestore.addEventListener('click', doRestore);
 
 // ---- サウンド -------------------------------------------------------------
 function setSound(on) {
@@ -532,17 +738,21 @@ ui.stageGrid.addEventListener('click', (e) => {
   if (!btn) return;
   const stage = STAGES.find((s) => s.id === btn.dataset.stage);
   if (!stage) return;
+  audio.play('tap');
   if (!stage.available) {
     ui.stageNote.classList.remove('hidden');
     ui.stageNote.textContent = `🏛️ ${stageName(stage)} — ${t('stage.comingSoonNote', lang())}`;
-    audio.play('tap');
+    return;
+  }
+  // Build 8: PRO の街は、購入するまでロック。押すと PRO のシートを開く
+  if (!canPlayStage(proEntitled, stage.id)) {
+    openProModal(stage.id);
     return;
   }
   settings.stage = stage.id;
   saveSettings();
   ui.stageNote.classList.add('hidden');
   renderStageCards();
-  audio.play('tap');
 });
 
 ui.howtoBtn.addEventListener('click', () => openModal('howto'));
@@ -557,6 +767,7 @@ ui.modal.addEventListener('click', (e) => {
 window.addEventListener('keydown', (e) => {
   if (e.code === 'Escape') {
     if (!ui.pause.classList.contains('hidden')) closePause();
+    else if (ui.proModal && !ui.proModal.classList.contains('hidden')) closeProModal();
     else if (!ui.modal.classList.contains('hidden')) closeModal();
   }
 });
@@ -564,13 +775,19 @@ window.addEventListener('keydown', (e) => {
 // ---- ゲームの開始・終了 ---------------------------------------------------
 function startGame(opts = {}) {
   const params = new URLSearchParams(location.search);
+  const stageId = opts.stage ?? settings.stage;
+  // Build 8: ロックされた PRO の街では始めない（PRO のシートを出す）
+  if (!canPlayStage(proEntitled, stageId)) {
+    openProModal(stageId);
+    return;
+  }
   game = new Game({
     seed: opts.seed ?? Number(params.get('seed') || Math.floor(Math.random() * 99999)),
     players: opts.players ?? Number(settings.players) ?? DEFAULTS.players,
     playerRole: opts.playerRole ?? settings.playerRole,
     spyMode: opts.spyMode ?? settings.spyMode,
     playerSpy: opts.playerSpy ?? settings.playerSpy,
-    stage: opts.stage ?? settings.stage,
+    stage: stageId,
     cfg: { duration: opts.duration ?? Number(settings.duration) ?? CFG.duration },
     autoplay: opts.autoplay ?? false,
   });
@@ -589,6 +806,9 @@ function startGame(opts = {}) {
   if (p.isSpy) ui.spyNote.textContent = spyNoteFor(p);
   ui.hiddenNote.classList.add('hidden');
 
+  // Build 8: 選んだステージの地形・明かり・ミニマップに切り替える
+  world.loadStage(game.map);
+  minimap.setStage(game.map);
   world.setGame(game);
   world.setView(opts.view || 'follow');
   world.snapCamera();
@@ -660,6 +880,7 @@ function returnToTitle() {
 function openPause() {
   if (mode !== 'playing') return;
   paused = true;
+  resetTouch();
   ui.pauseConfirm.classList.add('hidden');
   applyI18n(ui.pause, settings.lang);
   ui.pauseSound.textContent = `${audio.enabled ? '🔊' : '🔇'} ${t('menu.sound', lang())}`;
@@ -778,6 +999,119 @@ ui.stick.addEventListener('pointermove', (e) => {
 });
 ui.stick.addEventListener('pointerup', stickReset);
 ui.stick.addEventListener('pointercancel', stickReset);
+
+// ---- Build 8: 操作方法（画面タッチ／固定スティック） ----------------------
+// 「画面タッチ」では、ゲーム画面の好きな場所を押して、その場所を基準に
+// ドラッグした方向へ移動する。押した場所には浮動スティックが出る。
+let touchPointer = null;
+let touchVec = { x: 0, z: 0 };
+const TOUCH_DEAD = 7; // 指のブレを無視する（px）
+const TOUCH_MAX = 62; // この距離で最大速度
+
+function touchIndicator(show, anchorX = 0, anchorY = 0, kx = 0, ky = 0) {
+  if (!ui.touchPad) return;
+  ui.touchPad.classList.toggle('hidden', !show);
+  if (!show) return;
+  ui.touchPad.style.left = `${anchorX}px`;
+  ui.touchPad.style.top = `${anchorY}px`;
+  ui.touchKnob.style.transform = `translate(${kx * 36}px, ${ky * 36}px)`;
+}
+
+function resetTouch() {
+  touchPointer = null;
+  touchVec = { x: 0, z: 0 };
+  touchIndicator(false);
+  if (mode === 'playing' && !cameraOnlyMode() && stickPointer === null) game?.setPlayerMove(0, 0);
+}
+
+function isControlTarget(el) {
+  return !!(
+    el &&
+    el.closest &&
+    el.closest(
+      'button, a, select, option, input, textarea, [contenteditable="true"], .stick, .modal, .radar, .hud-card, .event-feed, .note-rail, .gauge, .hide-gauge, .role-card, .touch-pad, .pause',
+    )
+  );
+}
+
+function touchDrag(e) {
+  if (e.pointerId !== touchPointer) return;
+  let dx = e.clientX - touchAnchor.x;
+  let dy = e.clientY - touchAnchor.y;
+  const len = Math.hypot(dx, dy);
+  if (len < TOUCH_DEAD) {
+    touchVec = { x: 0, z: 0 };
+    touchIndicator(true, touchAnchor.x, touchAnchor.y, 0, 0);
+    if (!cameraOnlyMode()) game?.setPlayerMove(0, 0);
+    return;
+  }
+  const k = Math.min(1, (len - TOUCH_DEAD) / (TOUCH_MAX - TOUCH_DEAD));
+  const ux = dx / len;
+  const uy = dy / len;
+  touchVec = { x: ux * k, z: uy * k };
+  touchIndicator(true, touchAnchor.x, touchAnchor.y, ux * k, uy * k);
+  if (!cameraOnlyMode()) game?.setPlayerMove(touchVec.x, touchVec.z);
+}
+
+let touchAnchor = { x: 0, y: 0 };
+
+document.addEventListener(
+  'pointerdown',
+  (e) => {
+    if (settings.controlMode !== 'touch') return;
+    if (mode !== 'playing' || paused) return;
+    if (isControlTarget(e.target)) return;
+    audio.unlock();
+    touchPointer = e.pointerId;
+    touchAnchor = { x: e.clientX, y: e.clientY };
+    touchVec = { x: 0, z: 0 };
+    touchIndicator(true, e.clientX, e.clientY, 0, 0);
+  },
+  { capture: true },
+);
+window.addEventListener('pointermove', (e) => {
+  if (touchPointer !== null) touchDrag(e);
+}, { passive: true });
+window.addEventListener('pointerup', (e) => {
+  if (e.pointerId === touchPointer) resetTouch();
+}, { passive: true });
+window.addEventListener('pointercancel', (e) => {
+  if (e.pointerId === touchPointer) resetTouch();
+}, { passive: true });
+
+function applyControlMode() {
+  const touch = settings.controlMode === 'touch';
+  ui.hud.classList.toggle('touch-mode', touch);
+  if (ui.controlPick) syncSeg('controlPick', 'control', settings.controlMode);
+  if (ui.pauseControlLabel) {
+    const short = t(touch ? 'control.touchShort' : 'control.stickShort', lang());
+    ui.pauseControlLabel.textContent = t('control.current', lang()).replace('{mode}', short);
+  }
+  if (ui.pauseControl) {
+    ui.pauseControl.title = t('control.hint', lang());
+  }
+  if (!touch) resetTouch();
+}
+
+function setControlMode(mode) {
+  settings.controlMode = mode === 'touch' ? 'touch' : 'stick';
+  saveSettings();
+  applyControlMode();
+  audio.play('tap');
+}
+
+if (ui.controlPick) {
+  ui.controlPick.addEventListener('click', (e) => {
+    const btn = e.target.closest('.seg-btn');
+    if (!btn) return;
+    setControlMode(btn.dataset.control);
+  });
+}
+if (ui.pauseControl) {
+  ui.pauseControl.addEventListener('click', () => {
+    setControlMode(settings.controlMode === 'touch' ? 'stick' : 'touch');
+  });
+}
 
 ui.actionBtn.addEventListener('pointerdown', (e) => {
   e.preventDefault();
@@ -1000,11 +1334,11 @@ function frame(now) {
     if (mode === 'playing' && !frozen && !paused) {
       const k = keyboardMove();
       if (cameraOnlyMode()) {
-        // 牢屋・拘束中：スティック／矢印キーで俯瞰カメラをパンする
-        const sx = stickVec.x + k.x;
-        const sz = stickVec.z + k.z;
+        // 牢屋・拘束中：スティック／画面タッチ／矢印キーで俯瞰カメラをパンする
+        const sx = stickVec.x + touchVec.x + k.x;
+        const sz = stickVec.z + touchVec.z + k.z;
         if (sx || sz) world.panLookBy(sx * PAN_SPEED * dt, sz * PAN_SPEED * dt);
-      } else if (stickPointer === null) {
+      } else if (stickPointer === null && touchPointer === null) {
         game.setPlayerMove(k.x, k.z);
       }
       game.step(dt);
@@ -1062,6 +1396,14 @@ function showCharacters(params) {
 
 // ---- デモ / スクリーンショット用 -----------------------------------------
 const params = new URLSearchParams(location.search);
+// Build 8: ヘッドレス検証用の入口（?pro=1 で PRO を体験開放、?stage=night で街を指定）
+const bootParams = new URLSearchParams(location.search);
+if (bootParams.get('pro') === '1') proEntitled = iap.forceEntitled(true);
+if (bootParams.get('stage') && isStagePlayable(bootParams.get('stage'))) {
+  const wantStage = bootParams.get('stage');
+  if (canPlayStage(proEntitled, wantStage)) settings.stage = wantStage;
+}
+
 
 if (params.get('chars')) {
   showCharacters(params);
@@ -1074,6 +1416,7 @@ if (params.get('chars')) {
     seed: Number(params.get('seed') || 7),
     warp: Number(params.get('warp') || 30),
     duration: Number(params.get('duration') || settings.duration),
+    stage: params.get('stage') || settings.stage,
     view: ['top', 'map'].includes(params.get('view')) ? params.get('view') : 'follow',
   });
   if (['top', 'map'].includes(params.get('view'))) ui.viewBtn.textContent = t('hud.follow', lang());
@@ -1114,6 +1457,17 @@ window.__dorokei = {
   freeze(on) {
     frozen = !!on;
   },
+  dismissSplash,
+  setControlMode,
+  get controlMode() {
+    return settings.controlMode;
+  },
+  get touchPointer() {
+    return touchPointer;
+  },
+  get proEntitled() {
+    return proEntitled;
+  },
 };
 
 // ---- 初期表示 -------------------------------------------------------------
@@ -1127,6 +1481,22 @@ syncSeg('selfSpyPick', 'self', settings.playerSpy);
 syncSeg('timePick', 'duration', settings.duration);
 syncSoundActive();
 applySpyHint();
+applyControlMode();
+renderStageCards();
+
+// 起動時に Apple ID の権利を確認し、価格も取っておく（オフラインなら保存値のまま）
+iap.refresh().then((entitled) => {
+  if (entitled === true && !proEntitled) {
+    proEntitled = true;
+    renderStageCards();
+  }
+});
+iap.loadPrice().then((p) => {
+  if (p && p.price) proPriceLabel = p.price;
+});
+
+// 起動時のオープニングを始める（デモでは出さない）
+startSplash();
 syncDynamicLabels();
 
 requestAnimationFrame(frame);

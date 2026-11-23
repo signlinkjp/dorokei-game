@@ -73,6 +73,11 @@
       <button id="actionBtn" class="action-btn" type="button">つかまえる</button>
     </div>
 
+    <!-- Build 8: 画面タッチ操作のときに、押した場所へ出る浮動スティック -->
+    <div id="touchPad" class="touch-pad hidden" aria-hidden="true">
+      <i class="touch-anchor"></i><i id="touchKnob" class="touch-knob"></i>
+    </div>
+
     <div class="hint" data-i18n="hint.controls">ドラッグで移動 ／ 右下ボタンでアクション ／ 長押しで解錠・救出・もどす</div>
   </div>
 
@@ -91,6 +96,7 @@
       </div>
       <div class="pause-tools">
         <button id="pauseSound" class="tool-btn" type="button">🔊 <span data-i18n="menu.sound">サウンド</span></button>
+        <button id="pauseControl" class="tool-btn" type="button">🕹️ <span id="pauseControlLabel">操作方法：スティック</span></button>
         <button id="pauseHint" class="tool-btn" type="button">💡 <span data-i18n="menu.spyHint">役ヒント</span></button>
         <button id="pauseHowto" class="tool-btn" type="button">❓ <span data-i18n="btn.howto">あそびかた</span></button>
         <button id="pauseSettings" class="tool-btn" type="button">⚙️ <span data-i18n="btn.settings">設定</span></button>
@@ -179,8 +185,27 @@
 
       <div class="title-links">
         <button id="privacyBtn" class="link-btn" type="button" data-i18n="btn.privacy">プライバシーポリシー</button>
-        <span class="version">1.0.0 · Build 7</span>
+        <span class="version">1.0.0 · Build 8</span>
       </div>
+    </div>
+  </div>
+
+  <!-- ===== DOROKEI PRO（Build 8） ===== -->
+  <div id="proModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card pro-card">
+      <button id="proClose" class="modal-close" type="button" aria-label="close">×</button>
+      <div class="pro-star" aria-hidden="true">⭐</div>
+      <h2 class="pro-title">DOROKEI <em>PRO</em></h2>
+      <p class="pro-lead" data-i18n="pro.lead">4つの街を、まるごと。</p>
+      <ul id="proStageList" class="pro-stages"></ul>
+      <div class="pro-price">
+        <b id="proPrice">¥300</b>
+        <small data-i18n="pro.once">買い切り・ずっと遊べる</small>
+      </div>
+      <button id="proBuy" class="start-btn pro-buy" type="button" data-i18n="pro.buy">PRO を購入する</button>
+      <button id="proRestore" class="ghost-btn" type="button" data-i18n="pro.restore">購入を復元</button>
+      <p id="proMsg" class="pro-msg"></p>
+      <p class="pro-note" data-i18n="pro.note">昼の街はこれからも無料で遊べます。</p>
     </div>
   </div>
 
@@ -226,6 +251,14 @@
             <button class="seg-btn" data-duration="420" type="button" data-i18n="time.7">7分</button>
           </div>
         </div>
+        <div class="set-row">
+          <span class="set-label" data-i18n="settings.control">操作方法</span>
+          <div class="seg" id="controlPick">
+            <button class="seg-btn active" data-control="stick" type="button" data-i18n="control.stick">スティック</button>
+            <button class="seg-btn" data-control="touch" type="button" data-i18n="control.touch">画面タッチ</button>
+          </div>
+        </div>
+        <p class="set-note set-note-compact" data-i18n="control.hint">画面タッチは、ゲーム画面の好きな場所を押してドラッグで移動します。</p>
         <div class="set-row">
           <span class="set-label" data-i18n="settings.sound">サウンド</span>
           <div class="seg" id="soundPick">
@@ -279,6 +312,20 @@
       </div>
     </div>
   </div>
+
+</div><!-- /#app -->
+
+<!-- ===== Build 8: 起動時のオープニング（約1.8秒・タップで即スキップ） ===== -->
+<div id="splash" class="splash" role="presentation">
+  <div class="splash-bg" aria-hidden="true"></div>
+  <div class="splash-sirens" aria-hidden="true"><i class="r"></i><i class="b"></i></div>
+  <div class="splash-mark" aria-hidden="true">
+    <span class="splash-badge">🚓</span>
+    <span class="splash-diamond"></span>
+  </div>
+  <h1 class="splash-logo"><span class="s1">DORO</span><span class="s2">KEI</span></h1>
+  <p class="splash-tag" data-i18n="splash.tagline">追うか、盗むか、欺くか。</p>
+  <div class="splash-hint"><b data-i18n="splash.tap">TAP TO START</b></div>
 </div>
 
 <script type="module" src="src/main.js"></script>

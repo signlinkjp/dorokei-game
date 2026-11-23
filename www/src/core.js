@@ -17,6 +17,21 @@
 //    強制転向（寝返り）する。強制転向は発覚した時だけ・1試合1回限り。
 
 import { DEFAULT_STAGE, isStagePlayable } from './stages.js';
+import {
+  MAP,
+  JAIL_SLOTS,
+  STAGE_MAPS,
+  mapFor,
+  jailWallsFor,
+  jailSlotsFor,
+  mulberry32,
+  rectHas,
+} from './stagemaps.js';
+
+export { MAP, JAIL_SLOTS, STAGE_MAPS, mapFor, jailWallsFor, jailSlotsFor, mulberry32, rectHas };
+
+/** Build 8: 1フレームで昇り降りできる高さ（これ以上は段差として扱わない） */
+export const LEVEL_STEP = 0.6;
 
 export const ROLE = Object.freeze({
   COP: 'cop',
@@ -137,6 +152,9 @@ export const CFG = Object.freeze({
   chaseRelease: 3.0, // 追跡中は視界（copVision）から外れてもこの距離まで追う
   dashHold: 0.5, // ダッシュの入切が境目で細かく震えないよう、この秒数は状態を保つ
   pathKeep: 0.45, // A*経路に乗ったら、直線が見通せてもこの秒数は経路を辿る（経路↔直線の振動防止）
+  // ---- Build 8: ステージの仕掛け ----
+  alarmPingTtl: 5.0, // 赤外線警報で警官に知れる秒数（博物館）
+  blackoutVision: 0.55, // 停電中、警官の視界が何倍になるか（夜の街）
   // ---- Build 4: 参加人数 ----
   playerOptions: [4, 5, 6, 7, 8, 9, 10], // 設定で選べる参加人数（最大10名）
   minPlayers: 4,
@@ -175,183 +193,7 @@ export function treasureCountFor(total = 8) {
   return 5;
 }
 
-// ---- 街のデータ ----------------------------------------------------------
-const B = { minX: -75, maxX: 75, minZ: -75, maxZ: 75 };
-
-// 道路（描画とミニマップ、木の自動配置の除外判定に使う）
-const ROADS = [
-  { x: 0, z: 0, w: 150, d: 11 },
-  { x: 0, z: -45, w: 150, d: 10 },
-  { x: 0, z: 45, w: 150, d: 10 },
-  { x: 0, z: 0, w: 11, d: 150 },
-  { x: -45, z: 0, w: 10, d: 150 },
-  { x: 45, z: 0, w: 10, d: 150 },
-];
-
-// 建物・乗り物などの障害物（x,z=中心 / w,d=幅・奥行き / h=高さ）
-const OBSTACLES = [
-  // 銀行（北西）
-  { x: -62, z: -62, w: 20, d: 14, h: 10.5, color: 0xe9e3d3, kind: 'bank', sign: 'BANK' },
-  { x: -62, z: -47.5, w: 8, d: 1.2, h: 2.2, color: 0xcbbf9e, kind: 'wall' },
-  // 宝石店（北東）
-  { x: 62, z: -62, w: 18, d: 14, h: 9, color: 0xf3c9d4, kind: 'jewelry', sign: 'JEWELRY' },
-  // 美術館（東）
-  { x: 62, z: -16, w: 18, d: 14, h: 11, color: 0xdfe8f5, kind: 'museum', sign: 'MUSEUM' },
-  // 駅（北中央）と駅前
-  { x: -22, z: -30, w: 24, d: 14, h: 9, color: 0xc9d8e8, kind: 'station', sign: 'STATION' },
-  { x: -22, z: -6.5, w: 5, d: 4, h: 3.6, color: 0xf5cf6a, kind: 'kiosk', sign: 'SHOP' },
-  // 倉庫（北中央〜東）
-  { x: 18, z: -62, w: 18, d: 12, h: 7.5, color: 0xc3ccd8, kind: 'warehouse', sign: 'DEPOT' },
-  { x: 36, z: -62, w: 12, d: 10, h: 6.5, color: 0xe7b9a8, kind: 'house' },
-  // 住宅街（西）
-  { x: -66, z: -30, w: 12, d: 12, h: 8.5, color: 0x9fd8b6, kind: 'apartment' },
-  { x: -66, z: -12, w: 12, d: 10, h: 8.5, color: 0xa9c8ea, kind: 'apartment' },
-  { x: -66, z: 20, w: 12, d: 12, h: 6.5, color: 0xf0b183, kind: 'cafe', sign: 'CAFE' },
-  { x: -66, z: 36, w: 12, d: 10, h: 6, color: 0xf5d78a, kind: 'shop', sign: 'BAKERY' },
-  // 中央〜東の住宅・オフィス
-  { x: 18, z: -30, w: 12, d: 12, h: 7.5, color: 0xe0a0a8, kind: 'house' },
-  { x: 36, z: -16, w: 12, d: 10, h: 6.5, color: 0xb7a7d6, kind: 'house' },
-  { x: 36, z: 20, w: 14, d: 14, h: 10, color: 0x8fb2d9, kind: 'office', sign: 'OFFICE' },
-  // 公園のあずまや（中央南西＝公園内）
-  { x: -22, z: 34, w: 6, d: 6, h: 4.2, color: 0xd9a86a, kind: 'pavilion' },
-  // 商店街（南東）
-  { x: 62, z: 16, w: 14, d: 12, h: 6.5, color: 0xf3b7c8, kind: 'shop', sign: 'SHOP' },
-  { x: 62, z: 34, w: 14, d: 10, h: 6, color: 0xa8dcc0, kind: 'shop', sign: 'MARKET' },
-  { x: 62, z: 62, w: 16, d: 12, h: 7, color: 0xcfc3ea, kind: 'shop', sign: 'ARCADE' },
-  { x: 36, z: 62, w: 14, d: 10, h: 6.5, color: 0xf2cf8e, kind: 'shop', sign: 'DINER' },
-  { x: -30, z: 62, w: 12, d: 10, h: 6, color: 0xbfe0c8, kind: 'shop', sign: 'CAFE' },
-  // 警察署＋牢屋の建物（南西）。牢屋は警察署の中庭（Build 3）
-  { x: -62, z: 72.8, w: 22, d: 4.0, h: 7.6, color: 0xeef3fb, kind: 'police', sign: 'POLICE' },
-  // 駐車場の車（隠れられる物陰）
-  { x: -30, z: -58, w: 3.4, d: 1.8, h: 1.5, color: 0xe0574f, kind: 'car' },
-  { x: -30, z: -62, w: 3.4, d: 1.8, h: 1.5, color: 0x4f8ee0, kind: 'car' },
-  { x: -30, z: -66, w: 3.4, d: 1.8, h: 1.5, color: 0xe8c34a, kind: 'car' },
-  { x: -14, z: -58, w: 3.4, d: 1.8, h: 1.5, color: 0x5fc27e, kind: 'car' },
-  { x: -14, z: -62, w: 3.4, d: 1.8, h: 1.5, color: 0xf0f2f7, kind: 'car' },
-  { x: -14, z: -66, w: 3.4, d: 1.8, h: 1.5, color: 0x2a3242, kind: 'car' },
-  { x: 3, z: 40, w: 3.4, d: 1.8, h: 1.5, color: 0xe0574f, kind: 'car' },
-  { x: -52, z: 4, w: 1.8, d: 3.4, h: 1.5, color: 0x4f8ee0, kind: 'car' },
-];
-
-// 牢屋（警察署の中庭）
-const JAIL = { x: -62, z: 62, w: 20, d: 16 };const JAIL_DOOR = { x: -62, z: 53.6 };
-
-const JAIL_WALLS = [
-  { x: -72.4, z: 62, w: 0.8, d: 16.8, h: 1.7 },
-  { x: -51.6, z: 62, w: 0.8, d: 16.8, h: 1.7 },
-  { x: -62, z: 70.4, w: 21.6, d: 0.8, h: 1.7 },
-  { x: -68.5, z: 53.6, w: 7.5, d: 0.8, h: 1.7 },
-  { x: -55.5, z: 53.6, w: 7.5, d: 0.8, h: 1.7 },
-];
-
-// 脱出ゲート（南）
-const GATE = { x: 0, z: 71, w: 14, d: 6 };
-
-export const JAIL_SLOTS = [
-  { x: -68, z: 58 },
-  { x: -62, z: 58 },
-  { x: -56, z: 58 },
-  { x: -68, z: 65 },
-  { x: -62, z: 65 },
-  { x: -56, z: 65 },
-  // Build 4: 10人（泥棒6＋拘束中スパイ）でも足りるように2つ追加
-  { x: -71, z: 61.5 },
-  { x: -53, z: 61.5 },
-];
-
-// お宝の候補スポット（この中から 5 箇所をランダムに選ぶ）
-// Build 7: 30秒ごとの「お宝が移動した」案内に地名を出すため、英語名も持たせる。
-const TREASURE_SPOTS = [
-  { x: -62, z: -53, name: '銀行前', nameEn: 'the Bank' },
-  { x: -56, z: -72, name: '銀行裏口', nameEn: 'the Bank back door' },
-  { x: 62, z: -53, name: '宝石店前', nameEn: 'the Jewelry shop' },
-  { x: 52, z: -52, name: '宝石店西', nameEn: 'west of the Jewelry shop' },
-  { x: -22, z: -14, name: '駅前広場', nameEn: 'the Station plaza' },
-  { x: 62, z: -30, name: '美術館前', nameEn: 'the Museum' },
-  { x: -62, z: -20, name: '住宅街の路地', nameEn: 'the residential alley' },
-  { x: 22, z: 62, name: '商店街裏', nameEn: 'behind the Shopping street' },
-  { x: -32, z: 22, name: '公園', nameEn: 'the Park' },
-  { x: 10, z: -52, name: '倉庫前', nameEn: 'the Depot' },
-];
-
-// 茂み（隠れられる場所）
-const BUSHES = [
-  { x: -30, z: 10, r: 2.6 },
-  { x: -14, z: 28, r: 2.4 },
-  { x: -34, z: 34, r: 2.4 },
-  { x: -8, z: 16, r: 2.2 },
-  { x: -70, z: -44, r: 2.4 },
-  { x: -58, z: -20, r: 2.2 },
-  { x: 8, z: 52, r: 2.4 },
-  { x: 52, z: 50, r: 2.4 },
-  { x: 72, z: 20, r: 2.2 },
-  { x: 30, z: -52, r: 2.4 },
-  { x: -38, z: -16, r: 2.2 },
-  { x: -72, z: 52, r: 2.2 },
-  { x: -12, z: 66, r: 2.2 },
-  { x: 12, z: 66, r: 2.2 },
-];
-
-// 公園の池（描画のみ）
-const PONDS = [{ x: -22, z: 16, r: 4.2 }];
-
-function rectHas(rect, x, z, pad = 0) {
-  return (
-    Math.abs(x - rect.x) <= rect.w / 2 + pad && Math.abs(z - rect.z) <= rect.d / 2 + pad
-  );
-}
-
-function onRoad(x, z, pad = 0) {
-  return ROADS.some((r) => rectHas(r, x, z, pad));
-}
-
-function seedTrees() {
-  const rng = mulberry32(0x0d0e2026);
-  const trees = [];
-  let guard = 0;
-  while (trees.length < 54 && guard++ < 5000) {
-    const x = B.minX + 4 + rng() * (B.maxX - B.minX - 8);
-    const z = B.minZ + 4 + rng() * (B.maxZ - B.minZ - 8);
-    if (onRoad(x, z, 2.5)) continue;
-    if (OBSTACLES.some((o) => rectHas(o, x, z, 3.4))) continue;
-    if (JAIL_WALLS.some((w) => rectHas(w, x, z, 3.0))) continue;
-    if (Math.abs(x - GATE.x) < GATE.w / 2 + 3 && Math.abs(z - GATE.z) < GATE.d / 2 + 3) continue;
-    if (TREASURE_SPOTS.some((t) => Math.hypot(t.x - x, t.z - z) < 4)) continue;
-    if (BUSHES.some((b) => Math.hypot(b.x - x, b.z - z) < b.r + 2.2)) continue;
-    if (trees.some((t) => Math.hypot(t.x - x, t.z - z) < 4.6)) continue;
-    trees.push({ x: +x.toFixed(2), z: +z.toFixed(2), s: 0.85 + rng() * 0.5 });
-  }
-  return trees;
-}
-
-export const MAP = Object.freeze({
-  bounds: B,
-  roads: ROADS,
-  obstacles: OBSTACLES,
-  jail: JAIL,
-  jailDoor: JAIL_DOOR,
-  jailWalls: JAIL_WALLS,
-  gate: GATE,
-  spawn: {
-    cop: { x: -58, z: 44, r: 4.5 },
-    thief: { x: -22, z: -46, r: 5.5 },
-  },
-  treasureSpots: TREASURE_SPOTS,
-  bushes: BUSHES,
-  ponds: PONDS,
-  trees: seedTrees(),
-  landmarks: [
-    { id: 'bank', label: 'BANK', x: -62, z: -62 },
-    { id: 'jewelry', label: 'JEWELRY', x: 62, z: -62 },
-    { id: 'museum', label: 'MUSEUM', x: 62, z: -16 },
-    { id: 'station', label: 'STATION', x: -22, z: -30 },
-    { id: 'park', label: 'PARK', x: -22, z: 22 },
-    { id: 'depot', label: 'DEPOT', x: 18, z: -62 },
-    { id: 'shops', label: 'SHOPS', x: 62, z: 34 },
-    { id: 'jail', label: 'POLICE', x: -62, z: 62 },
-    { id: 'gate', label: 'EXIT', x: 0, z: 71 },
-  ],
-});
+// ---- 街のデータ（Build 8: ステージごとのマップは stagemaps.js） -------------
 
 export const COP_NAMES = ['ポリスA', 'ポリスB', 'ポリスC', 'ポリスD', 'ポリスE', 'ポリスF'];
 export const THIEF_NAMES = [
@@ -366,17 +208,6 @@ export const THIEF_NAMES = [
 ];
 /** Build 4: 頭上タグ用の文字。名前の末尾と同じ字を出すので、名前とタグがずれない */
 export const TAG_LETTERS = 'ABCDEFGHIJ'.split('');
-
-export function mulberry32(seed) {
-  let a = seed >>> 0;
-  return function () {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 
 export function shuffle(arr, rng) {
   for (let i = arr.length - 1; i > 0; i--) {
@@ -396,35 +227,156 @@ export function isInZone(p, zone) {
   return Math.abs(p.x - zone.x) <= zone.w / 2 && Math.abs(p.z - zone.z) <= zone.d / 2;
 }
 
-// ---- 経路探索（グリッドA*） ------------------------------------------------
+// ---- 高さ（Build 8: 歩道橋・2F） ------------------------------------------
+// 「高所」= 平らな高い床（歩道橋のデッキ、博物館の2F）。
+// 「スロープ」= 1F と高所をつなぐ坂。ここだけ階（level 0⇄1）を移れる。
+
+/** スロープ上の進み具合 0（低い端）〜1（高い端） */
+export function rampT(r, x, z) {
+  const t = r.axis === 'x' ? (x - (r.x - r.w / 2)) / r.w : (z - (r.z - r.d / 2)) / r.d;
+  const c = Math.min(1, Math.max(0, t));
+  return r.dir === -1 ? 1 - c : c;
+}
+
+/** その地点の床の高さと種類（ground / ramp / high） */
+export function heightAt(map, x, z) {
+  for (const r of map.ramps || []) {
+    if (rectHas(r, x, z, 0)) {
+      return { y: r.y0 + (r.y1 - r.y0) * rampT(r, x, z), kind: 'ramp' };
+    }
+  }
+  for (const h of map.high || []) {
+    if (rectHas(h, x, z, 0)) return { y: h.y, kind: 'high' };
+  }
+  return { y: 0, kind: 'ground' };
+}
+
+/** その階で立てる場所か（level 1 は高所とスロープの上だけ） */
+export function supportedAt(map, x, z, level = 0) {
+  if (level === 0) return true;
+  for (const r of map.ramps || []) if (rectHas(r, x, z, 0)) return true;
+  for (const h of map.high || []) if (rectHas(h, x, z, 0)) return true;
+  return false;
+}
+
+/** 足場の種類（sand / path / snow / ice / ground） */
+export function zoneAt(map, x, z) {
+  let kind = 'ground';
+  for (const zn of map.zones || []) if (rectHas(zn, x, z, 0)) kind = zn.kind;
+  return kind;
+}
+
+/** 足場による速度倍率（砂 0.78 など） */
+export function speedMulAt(map, x, z) {
+  const terrain = (map.gimmick || {}).terrain;
+  if (!terrain) return 1;
+  return terrain[zoneAt(map, x, z)] ?? 1;
+}
+
+/** 滑りの強さ（0 なら滑らない。大きいほど慣性が残る） */
+export function slipTauAt(map, x, z) {
+  const slip = (map.gimmick || {}).slip;
+  if (!slip) return 0;
+  return slip[zoneAt(map, x, z)] ?? 0;
+}
+
+/** 停電タイムか（45秒周期の最後の10秒） */
+export function blackoutAt(t, cfg) {
+  if (!cfg || !cfg.every) return false;
+  const p = ((t % cfg.every) + cfg.every) % cfg.every;
+  return p >= cfg.every - cfg.duration;
+}
+
+/**
+ * 海辺のリゾートを横切る飛行機（Build 8）。
+ * 40秒ごとに9秒だけ、低空（26m）を西から東へ渡る。影は少し遅れて地面を走る。
+ */
+export function airplaneState(t, cfg) {
+  if (!cfg || !cfg.every || !cfg.duration) return null;
+  const p = ((t % cfg.every) + cfg.every) % cfg.every;
+  if (p >= cfg.duration) return null;
+  const k = p / cfg.duration;
+  const x = -110 + 220 * k;
+  return {
+    active: true,
+    k,
+    x,
+    y: cfg.height ?? 26,
+    z: 6,
+    // 影は光の向きぶん手前に落ちる（機体より少し南）
+    shadowX: x + 10,
+    shadowZ: 16,
+    span: cfg.span ?? 46,
+  };
+}
+
+/** 赤外線が今 ON か */
+export function laserActive(l, t) {
+  const p = ((t + (l.phase || 0)) % l.period + l.period) % l.period;
+  return p < l.on;
+}
+
+function pointSegDist(px, pz, x1, z1, x2, z2) {
+  const vx = x2 - x1;
+  const vz = z2 - z1;
+  const len2 = vx * vx + vz * vz || 1;
+  let t = ((px - x1) * vx + (pz - z1) * vz) / len2;
+  t = Math.min(1, Math.max(0, t));
+  return Math.hypot(px - (x1 + vx * t), pz - (z1 + vz * t));
+}
+
+/** その地点で作動中のレーザーに触れているか（1F のみ） */
+export function laserHit(map, x, z, t, level = 0) {
+  if (level !== 0) return null;
+  for (const l of map.lasers || []) {
+    if (!laserActive(l, t)) continue;
+    if (pointSegDist(x, z, l.x1, l.z1, l.x2, l.z2) <= (l.width ?? 0.9)) return l;
+  }
+  return null;
+}
+
+// ---- 経路探索（グリッドA*・2階建て対応） -----------------------------------
 // 広い街では壁に引っかかって棒立ちになるので、2m グリッドの A* で回り込む。
+// Build 8: 歩道橋や2Fのために、同じグリッドを「1F」と「2F」の2枚持ち、
+// スロープのマスだけで階を移る（ノード = マス×2 + 階）。
 export class Nav {
-  constructor(bounds, colliders, cell = 2, inflate = 0.85) {
+  constructor(bounds, colliders, cell = 2, inflate = 0.85, map = null) {
     this.bounds = bounds;
     this.cell = cell;
     this.inflate = inflate;
+    this.map = map;
     this.cols = Math.ceil((bounds.maxX - bounds.minX) / cell);
     this.rows = Math.ceil((bounds.maxZ - bounds.minZ) / cell);
-    this.blocked = new Uint8Array(this.cols * this.rows);
+    this.n = this.cols * this.rows;
+    this.blocked = new Uint8Array(this.n); // 1F
+    this.blockedUp = new Uint8Array(this.n); // 2F
+    this.ramp = new Uint8Array(this.n);
     this.colliders = colliders;
     for (let cz = 0; cz < this.rows; cz++) {
       for (let cx = 0; cx < this.cols; cx++) {
         const p = this.cellCenter(cx, cz);
-        this.blocked[cz * this.cols + cx] = this.solidAt(p.x, p.z, inflate) ? 1 : 0;
+        const i = cz * this.cols + cx;
+        this.blocked[i] = this.solidAt(p.x, p.z, inflate, 0) ? 1 : 0;
+        const up = supportedAt(map || {}, p.x, p.z, 1) && !this.solidAt(p.x, p.z, inflate, 1);
+        this.blockedUp[i] = up ? 0 : 1;
+        this.ramp[i] = supportedAt(map || {}, p.x, p.z, 1) && !supportedHigh(map || {}, p.x, p.z) ? 1 : 0;
       }
     }
-    this._g = new Float32Array(this.cols * this.rows);
-    this._f = new Float32Array(this.cols * this.rows);
-    this._from = new Int32Array(this.cols * this.rows);
-    this._seen = new Uint32Array(this.cols * this.rows);
-    this._closed = new Uint32Array(this.cols * this.rows);
+    this._g = new Float32Array(this.n * 2);
+    this._f = new Float32Array(this.n * 2);
+    this._from = new Int32Array(this.n * 2);
+    this._seen = new Uint32Array(this.n * 2);
+    this._closed = new Uint32Array(this.n * 2);
     this._stamp = 0;
   }
 
-  solidAt(x, z, pad = this.inflate) {
+  /** その階でその地点が通れないか */
+  solidAt(x, z, pad = this.inflate, level = 0) {
     for (const o of this.colliders) {
+      if (o.levels && !o.levels.includes(level)) continue;
       if (rectHas(o, x, z, pad)) return true;
     }
+    if (level === 1 && this.map && !supportedAt(this.map, x, z, 1)) return true;
     return false;
   }
 
@@ -441,69 +393,78 @@ export class Nav {
     return { cx, cz };
   }
 
-  isFree(cx, cz) {
+  isFree(cx, cz, level = 0) {
     if (cx < 0 || cz < 0 || cx >= this.cols || cz >= this.rows) return false;
-    return this.blocked[cz * this.cols + cx] === 0;
+    const i = cz * this.cols + cx;
+    return (level === 1 ? this.blockedUp[i] : this.blocked[i]) === 0;
   }
 
   /** 一番近い通行可能セル（壁にめり込んだ時用） */
   nearestFree(cx, cz, maxRing = 6) {
-    if (this.isFree(cx, cz)) return { cx, cz };
+    if (this.isFree(cx, cz, 0)) return { cx, cz };
     for (let r = 1; r <= maxRing; r++) {
       for (let dz = -r; dz <= r; dz++) {
         for (let dx = -r; dx <= r; dx++) {
           if (Math.abs(dx) !== r && Math.abs(dz) !== r) continue;
-          if (this.isFree(cx + dx, cz + dz)) return { cx: cx + dx, cz: cz + dz };
+          if (this.isFree(cx + dx, cz + dz, 0)) return { cx: cx + dx, cz: cz + dz };
         }
       }
     }
     return null;
   }
 
-  /** 2点を結ぶ直線が障害物をまたがないか（セル単位でサンプリング） */
-  lineFree(ax, az, bx, bz) {
+  /** 2点を結ぶ直線が障害物をまたがないか（その階で） */
+  lineFree(ax, az, bx, bz, level = 0) {
     const d = Math.hypot(bx - ax, bz - az);
     const steps = Math.max(1, Math.ceil(d / (this.cell * 0.5)));
     for (let i = 0; i <= steps; i++) {
       const t = i / steps;
       const x = ax + (bx - ax) * t;
       const z = az + (bz - az) * t;
-      if (this.solidAt(x, z, this.inflate * 0.85)) return false;
+      if (this.solidAt(x, z, this.inflate * 0.85, level)) return false;
     }
     return true;
   }
 
-  findPath(ax, az, bx, bz) {
+  findPath(ax, az, bx, bz, level = 0) {
     const sc = this.cellOf(ax, az);
     const gc = this.cellOf(bx, bz);
     const start = this.nearestFree(sc.cx, sc.cz, 8);
-    const goal = this.nearestFree(gc.cx, gc.cz, 8);
-    if (!start || !goal) return null;
-    const cols = this.cols;
-    const startIdx = start.cz * cols + start.cx;
-    const goalIdx = goal.cz * cols + goal.cx;
-    if (startIdx === goalIdx) return [{ x: bx, z: bz }];
+    if (!start) return null;
+    const startIdx = start.cz * this.cols + start.cx;
+    // 目的地の階は「そこが高所かどうか」で決まる（歩道橋の上・2F なら level 1）
+    const goalLevel =
+      this.map && heightAt(this.map, bx, bz).y > LEVEL_STEP ? 1 : level === 1 && !this.map ? 1 : 0;
+    const goalCell = this.nearestFreeLevel(gc.cx, gc.cz, 8, goalLevel);
+    if (!goalCell) return null;
+    const goalIdx = goalCell.cz * this.cols + goalCell.cx;
+    if (startIdx === goalIdx && level === goalLevel) return [{ x: bx, z: bz }];
 
+    const cols = this.cols;
     const stamp = ++this._stamp;
     const g = this._g;
     const f = this._f;
     const from = this._from;
     const seen = this._seen;
     const closed = this._closed;
+    const startNode = startIdx * 2;
+    const goalNode = goalIdx * 2 + goalLevel;
 
-    const open = [startIdx];
-    g[startIdx] = 0;
-    f[startIdx] = 0;
-    seen[startIdx] = stamp;
-    from[startIdx] = -1;
+    const open = [startNode];
+    g[startNode] = 0;
+    f[startNode] = 0;
+    seen[startNode] = stamp;
+    from[startNode] = -1;
 
-    const h = (idx) => {
-      const dx = Math.abs((idx % cols) - goal.cx);
-      const dz = Math.abs(Math.floor(idx / cols) - goal.cz);
-      return (dx + dz) + (Math.SQRT2 - 2) * Math.min(dx, dz);
+    const h = (node) => {
+      const idx = node >> 1;
+      const dx = Math.abs((idx % cols) - goalCell.cx);
+      const dz = Math.abs(Math.floor(idx / cols) - goalCell.cz);
+      const lv = node & 1;
+      return (dx + dz) + (Math.SQRT2 - 2) * Math.min(dx, dz) + (lv !== goalLevel ? 2 : 0);
     };
-    const push = (idx) => {
-      open.push(idx);
+    const push = (node) => {
+      open.push(node);
       let i = open.length - 1;
       while (i > 0) {
         const p = (i - 1) >> 1;
@@ -533,56 +494,81 @@ export class Nav {
     };
 
     let guard = 0;
-    while (open.length && guard++ < 40000) {
+    let found = false;
+    while (open.length && guard++ < 80000) {
       const cur = pop();
-      if (cur === goalIdx) break;
+      if (cur === goalNode) {
+        found = true;
+        break;
+      }
       if (closed[cur] === stamp) continue;
       closed[cur] = stamp;
-      const cx = cur % cols;
-      const cz = Math.floor(cur / cols);
+      const idx = cur >> 1;
+      const lv = cur & 1;
+      const cx = idx % cols;
+      const cz = Math.floor(idx / cols);
+      // 同じ階で上下左右斜めへ
       for (let dz = -1; dz <= 1; dz++) {
         for (let dx = -1; dx <= 1; dx++) {
           if (!dx && !dz) continue;
           const nx = cx + dx;
           const nz = cz + dz;
-          if (!this.isFree(nx, nz)) continue;
-          // 角をすり抜けない
-          if (dx && dz && (!this.isFree(cx + dx, cz) || !this.isFree(cx, cz + dz))) continue;
-          const idx = nz * cols + nx;
-          if (closed[idx] === stamp) continue;
+          if (!this.isFree(nx, nz, lv)) continue;
+          if (dx && dz && (!this.isFree(cx + dx, cz, lv) || !this.isFree(cx, cz + dz, lv))) continue;
+          const nIdx = nz * cols + nx;
+          const node = nIdx * 2 + lv;
+          if (closed[node] === stamp) continue;
           const step = dx && dz ? Math.SQRT2 : 1;
           const tentative = g[cur] + step;
-          if (seen[idx] !== stamp || tentative < g[idx]) {
-            seen[idx] = stamp;
-            g[idx] = tentative;
-            f[idx] = tentative + h(idx);
-            from[idx] = cur;
-            push(idx);
+          if (seen[node] !== stamp || tentative < g[node]) {
+            seen[node] = stamp;
+            g[node] = tentative;
+            f[node] = tentative + h(node);
+            from[node] = cur;
+            push(node);
+          }
+        }
+      }
+      // スロープのマスだけで階を移る
+      if (this.ramp[idx] && this.isFree(cx, cz, 1 - lv)) {
+        const node = idx * 2 + (1 - lv);
+        if (closed[node] !== stamp) {
+          const tentative = g[cur] + 0.25;
+          if (seen[node] !== stamp || tentative < g[node]) {
+            seen[node] = stamp;
+            g[node] = tentative;
+            f[node] = tentative + h(node);
+            from[node] = cur;
+            push(node);
           }
         }
       }
     }
 
-    if (seen[goalIdx] !== stamp) return null;
-    // 経路を復元
+    if (!found) return null;
     const cells = [];
-    let cur = goalIdx;
+    let cur = goalNode;
     let guard2 = 0;
-    while (cur !== -1 && guard2++ < 5000) {
+    while (cur !== -1 && guard2++ < 8000) {
       cells.push(cur);
-      if (cur === startIdx) break;
+      if (cur === startNode) break;
       cur = from[cur];
     }
-    if (cells[cells.length - 1] !== startIdx) return null;
+    if (cells[cells.length - 1] !== startNode) return null;
     cells.reverse();
-    const pts = cells.map((idx) => this.cellCenter(idx % cols, Math.floor(idx / cols)));
-    // 見通しの良い区間は間引いて自然な動きにする
+    const pts = cells.map((node) => {
+      const idx = node >> 1;
+      return this.cellCenter(idx % cols, Math.floor(idx / cols));
+    });
+    // 見通しの良い区間は間引いて自然な動きにする（階が変わらない範囲で）
     const out = [];
     let i = 0;
     while (i < pts.length - 1) {
       let j = pts.length - 1;
       for (; j > i + 1; j--) {
-        if (this.lineFree(pts[i].x, pts[i].z, pts[j].x, pts[j].z)) break;
+        const aLv = cells[i] & 1;
+        const bLv = cells[j] & 1;
+        if (aLv === bLv && this.lineFree(pts[i].x, pts[i].z, pts[j].x, pts[j].z, aLv)) break;
       }
       out.push(pts[j]);
       i = j;
@@ -591,6 +577,26 @@ export class Nav {
     out[out.length - 1] = { x: bx, z: bz };
     return out;
   }
+
+  /** その階で立てる一番近いセル */
+  nearestFreeLevel(cx, cz, maxRing, level) {
+    if (this.isFree(cx, cz, level)) return { cx, cz };
+    for (let r = 1; r <= maxRing; r++) {
+      for (let dz = -r; dz <= r; dz++) {
+        for (let dx = -r; dx <= r; dx++) {
+          if (Math.abs(dx) !== r && Math.abs(dz) !== r) continue;
+          if (this.isFree(cx + dx, cz + dz, level)) return { cx: cx + dx, cz: cz + dz };
+        }
+      }
+    }
+    return level === 1 ? this.nearestFree(cx, cz, maxRing) : null;
+  }
+}
+
+/** 高所（スロープではなく平らな高い床）の上か */
+function supportedHigh(map, x, z) {
+  for (const h of map.high || []) if (rectHas(h, x, z, 0)) return true;
+  return false;
 }
 
 /**
@@ -652,6 +658,13 @@ export class Game {
     if (!isStagePlayable(this.stage)) {
       throw new Error(`DOROKEI: 遊べないステージです (${this.stage})`);
     }
+    // Build 8: ステージごとのマップ（建物・高所・仕掛け）。以降は MAP ではなく this.map を見る。
+    this.map = mapFor(this.stage);
+    // Build 8: 停電・レーザー・飛行機などの演出の状態
+    this.blackout = false;
+    this.blackoutNotice = 0;
+    this.airplane = null;
+    this.laserAlarms = 0;
     this.seed = opts.seed ?? 20261121;
     this.spyMode = opts.spyMode ?? 'both';
     // Build 4: 参加人数（4〜10人）。人数から警察・泥棒の内訳を自動で決める。
@@ -700,6 +713,7 @@ export class Game {
       defections: 0,
       touchRescues: 0,
       relocations: 0, // Build 7: お宝を移動した回数
+      alarms: 0, // Build 8: 赤外線の警報回数（博物館）
     };
     this.input = { x: 0, z: 0, action: false };
 
@@ -712,7 +726,7 @@ export class Game {
       seed: this.seed,
     });
 
-    this.colliders = [...MAP.obstacles, ...MAP.jailWalls];
+    this.colliders = [...this.map.obstacles, ...this.map.jailWalls];
 
     let copIdx = 0;
     let thiefIdx = 0;
@@ -721,7 +735,7 @@ export class Game {
     const nCopLooks = roster.filter((r) => r.looks === 'cop').length;
     const nThiefLooks = roster.filter((r) => r.looks === 'thief').length;
     this.agents = roster.map((r) => {
-      const base = r.looks === 'cop' ? MAP.spawn.cop : MAP.spawn.thief;
+      const base = r.looks === 'cop' ? this.map.spawn.cop : this.map.spawn.thief;
       const k = r.looks === 'cop' ? copIdx++ : thiefIdx++;
       const ring = Math.max(5, r.looks === 'cop' ? nCopLooks : nThiefLooks);
       const ang = (k / ring) * Math.PI * 2 + 0.4;
@@ -763,6 +777,13 @@ export class Game {
         escapeT: 0, // 救出直後の逃走ブースト
         jailedAt: 0, // 牢屋に入った時刻（Build 4: 先に捕まった順の救出のため）
         touchCd: 0, // タッチ救出の連鎖防止（Build 5: 救出された側は5秒）
+        // ---- Build 8（高さ・足場・仕掛け）----
+        y: 0, // 床からの高さ（歩道橋・2F）
+        level: 0, // 0 = 1F / 1 = 高所
+        vx: 0, // 雪の上の慣性（m/秒）
+        vz: 0,
+        disguise: null, // 雪の街の雪だるま変装
+        laserCd: 0, // 赤外線に触れたあとの間隔
         ai: {
           wp: Math.floor(this.rng() * 8),
           retarget: 0,
@@ -795,23 +816,24 @@ export class Game {
       return a;
     });
 
-    this.nav = new Nav(MAP.bounds, this.colliders, 2, 0.85);
+    this.nav = new Nav(this.map.bounds, this.colliders, 2, 0.85, this.map);
 
     // お宝は候補10箇所から5箇所をランダムに選んで配置
     const spotOrder = shuffle(
-      MAP.treasureSpots.map((s, i) => i),
+      this.map.treasureSpots.map((s, i) => i),
       this.rng,
     );
-    this.treasureSpots = MAP.treasureSpots;
+    this.treasureSpots = this.map.treasureSpots;
     this.treasures = spotOrder
       .slice(0, this.cfg.treasureCount)
       .map((spotIdx, i) => {
-        const p = MAP.treasureSpots[spotIdx];
+        const p = this.map.treasureSpots[spotIdx];
         return {
           id: i,
           spot: spotIdx,
           x: p.x,
           z: p.z,
+          y: p.y || 0,
           home: { x: p.x, z: p.z },
           state: 'vault',
           carrier: null,
@@ -853,15 +875,24 @@ export class Game {
   }
 
   speedOf(a) {
-    if (a.carrying != null) return this.cfg.speed.carry;
-    return this.cfg.speed[a.looks] || 6;
+    let s = a.carrying != null ? this.cfg.speed.carry : this.cfg.speed[a.looks] || 6;
+    // Build 8: 砂の上は少し遅い（海辺のリゾート）。板張り・普通の地面は等倍。
+    s *= speedMulAt(this.map, a.x, a.z);
+    return s;
+  }
+
+  /** Build 8: 警官の視界（停電中は狭くなる） */
+  visionRange() {
+    const g = this.map.gimmick || {};
+    const k = this.blackout && g.blackout ? this.cfg.blackoutVision ?? 0.55 : 1;
+    return this.cfg.copVision * k;
   }
 
   bushAt(a, extra = this.cfg.hideRange) {
     let best = -1;
     let bd = Infinity;
-    for (let i = 0; i < MAP.bushes.length; i++) {
-      const b = MAP.bushes[i];
+    for (let i = 0; i < this.map.bushes.length; i++) {
+      const b = this.map.bushes[i];
       const d = Math.hypot(b.x - a.x, b.z - a.z);
       if (d <= b.r + extra && d < bd) {
         bd = d;
@@ -875,8 +906,8 @@ export class Game {
   nearestBush(a, range = Infinity) {
     let index = -1;
     let distTo = Infinity;
-    for (let i = 0; i < MAP.bushes.length; i++) {
-      const b = MAP.bushes[i];
+    for (let i = 0; i < this.map.bushes.length; i++) {
+      const b = this.map.bushes[i];
       const d = Math.hypot(b.x - a.x, b.z - a.z);
       if (d <= range && d < distTo) {
         distTo = d;
@@ -957,6 +988,8 @@ export class Game {
     if (!actor || !target || actor === target) return false;
     if (target.state !== 'free') return false;
     if (target.immune > 0) return false;
+    // Build 8: 歩道橋の上と下、1F と 2F のように高さが離れた相手はつかまえられない
+    if (Math.abs((actor.y || 0) - (target.y || 0)) > 1.2) return false;
     if (target.hidden && dist(actor, target) > this.cfg.hideReveal) return false;
     // スパイは正体を隠しているので、自分からは捕まえられない（捕まえるのは本来の陣営の役目）
     if (actor.isSpy) return false;
@@ -977,7 +1010,8 @@ export class Game {
         .filter((a) => a.state === 'jailed' || a.state === 'detained')
         .map((a) => a.jailSlot),
     );
-    for (let i = 0; i < JAIL_SLOTS.length; i++) if (!used.has(i)) return i;
+    const slots = this.map.jailSlots || JAIL_SLOTS;
+    for (let i = 0; i < slots.length; i++) if (!used.has(i)) return i;
     return 0;
   }
 
@@ -1007,14 +1041,15 @@ export class Game {
       if (t) this.hideBackTreasure(t);
     }
     thief.hidden = false;
+    thief.disguise = null;
     const slot = this.freeJailSlot();
     thief.state = 'jailed';
     thief.jailSlot = slot;
     thief.jailedAt = this.t; // 先に捕まった順の判定用（Build 4）
     thief.actionT = 0;
     thief.path = null;
-    thief.x = JAIL_SLOTS[slot].x;
-    thief.z = JAIL_SLOTS[slot].z;
+    thief.x = this.map.jailSlots[slot].x;
+    thief.z = this.map.jailSlots[slot].z;
     cop.arrestCd = this.cfg.arrestCooldown;
     this.stats.arrests++;
     this.pushEvent({
@@ -1071,8 +1106,8 @@ export class Game {
     // Build 7: 救けられた側も、逃げたところから3秒は次の仲間を救出できない
     // （タッチ救出も牢屋前の長押し救出も同じクールタイムで止める）
     target.touchCd = Math.max(target.touchCd || 0, this.cfg.rescueActionCooldown);
-    target.x = MAP.jailDoor.x + (this.rng() - 0.5) * 2;
-    target.z = MAP.jailDoor.z - 1.8;
+    target.x = this.map.jailDoor.x + (this.rng() - 0.5) * 2;
+    target.z = this.map.jailDoor.z - 1.8;
     if (cause === 'touch') {
       this.stats.rescues++;
       this.pushEvent({
@@ -1142,6 +1177,7 @@ export class Game {
     }
     agent.hidden = false;
     agent.hideLeft = 0;
+    agent.disguise = null;
     agent.actionT = 0;
     agent.path = null;
     agent.moving = false;
@@ -1150,8 +1186,8 @@ export class Game {
     agent.detainedFrom = agent.team;
     const slot = this.freeJailSlot();
     agent.jailSlot = slot;
-    agent.x = JAIL_SLOTS[slot].x;
-    agent.z = JAIL_SLOTS[slot].z;
+    agent.x = this.map.jailSlots[slot].x;
+    agent.z = this.map.jailSlots[slot].z;
     agent.dir = Math.PI;
     return agent;
   }
@@ -1181,8 +1217,8 @@ export class Game {
     agent.stuckT = 0;
     agent.ai.hideFor = 0;
     agent.ai.fleeT = 0;
-    agent.x = MAP.jailDoor.x + (this.rng() - 0.5) * 2;
-    agent.z = MAP.jailDoor.z - 1.8;
+    agent.x = this.map.jailDoor.x + (this.rng() - 0.5) * 2;
+    agent.z = this.map.jailDoor.z - 1.8;
     this.stats.defections++;
     const toLabel = agent.team === 'cop' ? '警察' : '泥棒';
     this.pushEvent({
@@ -1206,6 +1242,8 @@ export class Game {
     agent.hidden = true;
     agent.hideLeft = this.cfg.hideMax;
     agent.actionT = 0;
+    // Build 8: 雪の街では、隠れると可愛い雪だるまに化ける
+    if (this.map.gimmick && this.map.gimmick.snowman) agent.disguise = 'snowman';
     agent.path = null;
     this.stats.hides++;
     this.pushEvent({ type: 'hide', by: agent.id, label: `${agent.name}が物陰に隠れた` });
@@ -1220,6 +1258,7 @@ export class Game {
     if (!agent.hidden) return false;
     agent.hidden = false;
     agent.hideLeft = 0;
+    agent.disguise = null;
     agent.hideCd = this.cfg.hideCooldown;
     agent.ai.hideCd = Math.max(agent.ai.hideCd, 1.5);
     if (reason === 'timeout') {
@@ -1334,6 +1373,7 @@ export class Game {
     t.spot = pick;
     t.x = p.x;
     t.z = p.z;
+    t.y = p.y || 0;
     t.state = 'vault';
     t.carrier = null;
     const carrier = this.agents.find((a) => a.carrying === t.id);
@@ -1379,6 +1419,7 @@ export class Game {
       t.spot = pick.i;
       t.x = pick.p.x;
       t.z = pick.p.z;
+      t.y = pick.p.y || 0;
       moved.push({ id: t.id, from, to: pick.i, toName: pick.p.name, toNameEn: pick.p.nameEn });
     }
     if (moved.length) {
@@ -1485,6 +1526,9 @@ export class Game {
     this.resolveArrests();
     // Build 7: 30秒ごとに、まだ盗まれていないお宝を案内して別の安全な場所へ移す
     this.tickTreasureRelocate(dt);
+    // Build 8: 停電・飛行機・赤外線の演出と判定
+    this.tickStage(dt);
+    this.updateElevationAll();
     this.updatePings(dt);
     this.updateEffects(dt);
     this.checkWin();
@@ -1502,7 +1546,7 @@ export class Game {
    */
   updateJailGuard() {
     const near = this.nearest(
-      MAP.jailDoor,
+      this.map.jailDoor,
       (o) => o.looks === 'cop' && o.state === 'free' && !o.exposed,
       30,
     );
@@ -1583,7 +1627,7 @@ export class Game {
       mz /= len;
     }
 
-    const nearDoor = dist(a, MAP.jailDoor) < this.cfg.actionRange;
+    const nearDoor = dist(a, this.map.jailDoor) < this.cfg.actionRange;
     let speed = this.speedOf(a);
     const copLook = a.looks === 'cop';
     if (copLook && act && !nearDoor) speed *= this.cfg.copDash;
@@ -1591,9 +1635,28 @@ export class Game {
     // タッチ救出の直後は少しだけ足が速い（2人とも逃げ切れるように）
     if (a.escapeT > 0) speed *= this.cfg.rescueBoost;
 
-    // Build 4: 壁に引っかからず、角では壁沿いに滑る
-    this.moveWithSlide(a, mx, mz, speed, dt);
-    if (mx || mz) a.dir = Math.atan2(mx, mz);
+    // Build 8: 雪の上は「やわらかい慣性」で少しだけ滑る（氷の広場はもう少し滑る）。
+    // 慣性が効いている間も、壁・角の扱いは moveWithSlide に任せる。
+    const tau = a.hidden ? 0 : slipTauAt(this.map, a.x, a.z);
+    if (tau > 0 && speed > 0) {
+      const k = 1 - Math.exp(-dt / tau);
+      a.vx += (mx * speed - a.vx) * k;
+      a.vz += (mz * speed - a.vz) * k;
+      const sp = Math.hypot(a.vx, a.vz);
+      if (sp > 0.02) {
+        this.moveWithSlide(a, a.vx / sp, a.vz / sp, sp, dt);
+        a.dir = Math.atan2(a.vx, a.vz);
+      } else {
+        a.moving = false;
+      }
+    } else {
+      a.vx = mx * speed;
+      a.vz = mz * speed;
+      // Build 4: 壁に引っかからず、角では壁沿いに滑る
+      this.moveWithSlide(a, mx, mz, speed, dt);
+      if (mx || mz) a.dir = Math.atan2(mx, mz);
+    }
+    this.updateElevation(a);
 
     // お宝を拾う（泥棒の見た目・潜入捜査官は拾わない・お宝持ちは拾わない）
     if (
@@ -1603,13 +1666,16 @@ export class Game {
       !a.hidden
     ) {
       const t = this.treasures.find(
-        (tr) => tr.state === 'vault' && Math.hypot(tr.x - a.x, tr.z - a.z) < this.cfg.pickupRange,
+        (tr) =>
+          tr.state === 'vault' &&
+          Math.hypot(tr.x - a.x, tr.z - a.z) < this.cfg.pickupRange &&
+          Math.abs((tr.y || 0) - (a.y || 0)) < 1.5,
       );
       if (t) this.pickup(a, t);
     }
 
     // 搬出
-    if (a.carrying != null && isInZone(a, MAP.gate)) this.deliver(a);
+    if (a.carrying != null && isInZone(a, this.map.gate)) this.deliver(a);
 
     // Build 4: まだ捕まっていない泥棒は、牢屋の仲間にタッチすると2人とも逃げられる
     // Build 7: 救出した側・された側とも、3秒のクールダウン中は次の救出ができない
@@ -1619,14 +1685,14 @@ export class Game {
         (o) => o.state === 'jailed' && o.team === 'thief',
         this.cfg.touchRescueRange,
       );
-      if (mate.agent && this.nav.lineFree(a.x, a.z, mate.agent.x, mate.agent.z)) {
+      if (mate.agent && this.nav.lineFree(a.x, a.z, mate.agent.x, mate.agent.z, a.level || 0)) {
         this.touchRescue(a, mate.agent);
       }
     }
 
     // 牢屋前のゲージ（解錠 / 救出）
     const teamJailed = this.jailedTeammates(a).length;
-    const nearGate = dist(a, MAP.gate) < this.cfg.returnRange;
+    const nearGate = dist(a, this.map.gate) < this.cfg.returnRange;
     let acting = false;
     if (nearDoor && act && teamJailed > 0) {
       if (a.role === ROLE.COP_SPY && a.unlockCd <= 0) {
@@ -1678,8 +1744,111 @@ export class Game {
     if (!acting) a.actionT = Math.max(0, a.actionT - dt * 2);
   }
 
-  collide(x, z, r) {
+  // ---- Build 8: 高さ（歩道橋・2F） --------------------------------------
+  /**
+   * その場の床の高さから、キャラの y と階（level）を決める。
+   *  - スロープ：高さに沿って上がる。0.6m を超えたら高所（level 1）。
+   *  - 高所：level 1 の時だけ床に乗る。level 0 のままなら「上を歩いている」
+   *    （歩道橋の下の道路、2F の下の1F）として y=0 のまま。
+   */
+  updateElevation(a) {
+    const h = heightAt(this.map, a.x, a.z);
+    if (h.kind === 'ramp') {
+      a.y = h.y;
+      a.level = h.y > LEVEL_STEP ? 1 : 0;
+      return;
+    }
+    if (h.kind === 'high') {
+      if (a.level === 1 || (a.y || 0) > LEVEL_STEP) {
+        a.y = h.y;
+        a.level = 1;
+      } else {
+        a.y = 0;
+        a.level = 0;
+      }
+      return;
+    }
+    a.y = 0;
+    a.level = 0;
+  }
+
+  updateElevationAll() {
+    for (const a of this.agents) {
+      if (a.state === 'jailed' || a.state === 'detained') continue;
+      this.updateElevation(a);
+    }
+  }
+
+  // ---- Build 8: ステージの仕掛け（停電・飛行機・赤外線） -----------------
+  tickStage(dt) {
+    const g = this.map.gimmick || {};
+    // 夜の街：停電タイム（45秒周期の最後の10秒）
+    if (g.blackout) {
+      const on = blackoutAt(this.t, g.blackout);
+      if (on !== this.blackout) {
+        this.blackout = on;
+        this.blackoutNotice = on ? 4 : 3;
+        this.pushEvent({
+          type: 'blackout',
+          on,
+          label: on
+            ? '🔌 停電タイム！街灯が消え、警官の目が鈍る（10秒）'
+            : '💡 停電が復旧した',
+        });
+      }
+      this.blackoutNotice = Math.max(0, this.blackoutNotice - dt);
+    }
+    // 海辺のリゾート：大きなリゾート機が低空で横切る
+    if (g.airplane) {
+      const before = !!this.airplane;
+      this.airplane = airplaneState(this.t, g.airplane);
+      if (this.airplane && !before) {
+        this.pushEvent({
+          type: 'airplane',
+          label: '✈️ リゾート機が低空で通過中 — 大きな影が走る',
+        });
+      }
+    }
+    // 博物館：赤外線レーザー
+    if (g.lasers) this.tickLasers(dt);
+  }
+
+  /**
+   * 赤外線に泥棒が触れたら警報。数秒間、その位置が警官のピンとして残り、
+   * 警官の AI がそこへ向かう（＝位置が知れる）。隠れている間・2F では反応しない。
+   */
+  tickLasers(dt) {
+    for (const a of this.agents) {
+      a.laserCd = Math.max(0, (a.laserCd || 0) - dt);
+      if (a.state !== 'free' || a.hidden || (a.level || 0) !== 0) continue;
+      if (a.looks !== 'thief') continue;
+      if (a.laserCd > 0) continue;
+      const hit = laserHit(this.map, a.x, a.z, this.t, a.level || 0);
+      if (!hit) continue;
+      a.laserCd = 2.2;
+      this.laserAlarms++;
+      this.stats.alarms = (this.stats.alarms || 0) + 1;
+      // 古い警報ピンは消して、最新の1本だけ残す（警官が迷わない）
+      this.pings = this.pings.filter((p) => p.type !== 'alarm');
+      this.pings.push({
+        x: a.x,
+        z: a.z,
+        ttl: this.cfg.alarmPingTtl,
+        type: 'alarm',
+        target: a.id,
+      });
+      this.pushEvent({
+        type: 'alarm',
+        by: a.id,
+        label: '🚨 赤外線に触れた！警報が鳴り、位置が警官に知れた',
+      });
+    }
+  }
+
+  collide(x, z, r, level = 0) {
     for (const o of this.colliders) {
+      // Build 8: 1F 専用（車・柱）／2F 専用（2F のケース）の障害物
+      if (o.levels && !o.levels.includes(level)) continue;
       const minX = o.x - o.w / 2;
       const maxX = o.x + o.w / 2;
       const minZ = o.z - o.d / 2;
@@ -1715,8 +1884,8 @@ export class Game {
     }
     const dx = mx * speed * dt;
     const dz = mz * speed * dt;
-    const clampX = (v) => clamp(v, MAP.bounds.minX + 1, MAP.bounds.maxX - 1);
-    const clampZ = (v) => clamp(v, MAP.bounds.minZ + 1, MAP.bounds.maxZ - 1);
+    const clampX = (v) => clamp(v, this.map.bounds.minX + 1, this.map.bounds.maxX - 1);
+    const clampZ = (v) => clamp(v, this.map.bounds.minZ + 1, this.map.bounds.maxZ - 1);
     const score = (p) => (p.x - fromX) * mx + (p.z - fromZ) * mz;
 
     const full = this.collide(fromX + dx, fromZ + dz, this.cfg.radius);
@@ -1765,6 +1934,12 @@ export class Game {
       }
     }
 
+    // Build 8: 高所（2F・歩道橋）から足場のない所へは出られない（落ちない）
+    if ((a.level || 0) === 1 && !supportedAt(this.map, pick.x, pick.z, 1)) {
+      pick = { x: fromX, z: fromZ };
+      best = 0;
+      a.stuckT += dt * 2;
+    }
     a.x = pick.x;
     a.z = pick.z;
     const progress = want > 0 ? best / want : 1;
@@ -1774,9 +1949,9 @@ export class Game {
   }
 
   /** 目標が建物の中なら、一番近い通行可能地点へ寄せる（壁の中へ歩き続けるのを防ぐ） */
-  freeTarget(t) {
+  freeTarget(t, level = 0) {
     if (!t || !this.nav) return t;
-    if (!this.nav.solidAt(t.x, t.z, this.cfg.radius + 0.15)) return t;
+    if (!this.nav.solidAt(t.x, t.z, this.cfg.radius + 0.15, level)) return t;
     const cell = this.nav.cellOf(t.x, t.z);
     const free = this.nav.nearestFree(cell.cx, cell.cz, 8);
     if (!free) return t;
@@ -1790,10 +1965,10 @@ export class Game {
   detourPoint(a, target) {
     if (!target || !this.nav) return null;
     const ang = Math.atan2(target.z - a.z, target.x - a.x);
-    const minX = MAP.bounds.minX + 2;
-    const maxX = MAP.bounds.maxX - 2;
-    const minZ = MAP.bounds.minZ + 2;
-    const maxZ = MAP.bounds.maxZ - 2;
+    const minX = this.map.bounds.minX + 2;
+    const maxX = this.map.bounds.maxX - 2;
+    const minZ = this.map.bounds.minZ + 2;
+    const maxZ = this.map.bounds.maxZ - 2;
     const right = [Math.PI / 2, (Math.PI * 3) / 4, Math.PI];
     const left = [-Math.PI / 2, (-Math.PI * 3) / 4, Math.PI];
     const side = a.ai?.detourSide || 0;
@@ -1803,12 +1978,12 @@ export class Game {
       for (const r of [1.6, 3.0, 4.6]) {
         const x = clamp(a.x + Math.cos(ang + off) * r, minX, maxX);
         const z = clamp(a.z + Math.sin(ang + off) * r, minZ, maxZ);
-        if (this.nav.solidAt(x, z, this.cfg.radius + 0.3)) continue;
+        if (this.nav.solidAt(x, z, this.cfg.radius + 0.3, a.level || 0)) continue;
         cands.push({ x, z, side: off > 0 ? 1 : -1 });
       }
     }
     // 見通しの良い点を優先。なければ「立てる点」でもいいので使う（正面固定からの脱出を優先）
-    for (const c of cands) if (this.nav.lineFree(a.x, a.z, c.x, c.z)) return c;
+    for (const c of cands) if (this.nav.lineFree(a.x, a.z, c.x, c.z, a.level || 0)) return c;
     return cands[0] || null;
   }
 
@@ -1823,6 +1998,8 @@ export class Game {
       for (let j = i + 1; j < free.length; j++) {
         const a = free[i];
         const b = free[j];
+        // Build 8: 歩道橋の上と下・1F と 2F は押し合わない
+        if ((a.level || 0) !== (b.level || 0)) continue;
         let dx = b.x - a.x;
         let dz = b.z - a.z;
         let d = Math.hypot(dx, dz);
@@ -1846,11 +2023,11 @@ export class Game {
         const bx = (ux + -uz * side * along) * push * wb;
         const bz = (uz + ux * side * along) * push * wb;
         const pa = this.collide(a.x + ax, a.z + az, this.cfg.radius);
-        a.x = clamp(pa.x, MAP.bounds.minX + 1, MAP.bounds.maxX - 1);
-        a.z = clamp(pa.z, MAP.bounds.minZ + 1, MAP.bounds.maxZ - 1);
+        a.x = clamp(pa.x, this.map.bounds.minX + 1, this.map.bounds.maxX - 1);
+        a.z = clamp(pa.z, this.map.bounds.minZ + 1, this.map.bounds.maxZ - 1);
         const pb = this.collide(b.x + bx, b.z + bz, this.cfg.radius);
-        b.x = clamp(pb.x, MAP.bounds.minX + 1, MAP.bounds.maxX - 1);
-        b.z = clamp(pb.z, MAP.bounds.minZ + 1, MAP.bounds.maxZ - 1);
+        b.x = clamp(pb.x, this.map.bounds.minX + 1, this.map.bounds.maxX - 1);
+        b.z = clamp(pb.z, this.map.bounds.minZ + 1, this.map.bounds.maxZ - 1);
         a.moving = b.moving = true;
       }
     }
@@ -1861,7 +2038,7 @@ export class Game {
    * 1フレームごとに入れ替わり、牢屋の前で震える。一度決めた担当は、
    * 他の泥棒が 2m 以上近づくまで交代しない（ヒステリシス）。 */
   nearestRescuer(a) {
-    const door = MAP.jailDoor;
+    const door = this.map.jailDoor;
     const usable = (o) =>
       o && o.state === 'free' && o.role === ROLE.THIEF && !o.hidden && o.touchCd <= 0;
     const cur = this.rescuerId != null ? this.agents.find((o) => o.id === this.rescuerId) : null;
@@ -1901,7 +2078,7 @@ export class Game {
     if (!rescuer || !target || target.state !== 'jailed') return false;
     if (rescuer.role !== ROLE.THIEF || rescuer.state !== 'free' || rescuer.hidden) return false;
     if (rescuer.touchCd > 0) return false;
-    if (!this.nav.lineFree(rescuer.x, rescuer.z, target.x, target.z)) return false;
+    if (!this.nav.lineFree(rescuer.x, rescuer.z, target.x, target.z, rescuer.level || 0)) return false;
     const freed = this.freeOne('touch', rescuer, target);
     if (!freed) return false;
     // Build 7: 救出した側も3秒は次の仲間を救出できない（された側は freeOne で入る）
@@ -1922,7 +2099,7 @@ export class Game {
     for (const p of this.patrol) {
       let nearestCop = 99;
       for (const c of cops) nearestCop = Math.min(nearestCop, Math.hypot(c.x - p.x, c.z - p.z));
-      const fromJail = Math.hypot(p.x - MAP.jailDoor.x, p.z - MAP.jailDoor.z);
+      const fromJail = Math.hypot(p.x - this.map.jailDoor.x, p.z - this.map.jailDoor.z);
       // 牢屋から 12〜28m くらいの位置を好む（遠すぎると解錠に戻るのが遅くなる）
       const jailFit = 1 - Math.min(1, Math.abs(fromJail - 14) / 18);
       const score = nearestCop + jailFit * 20 + this.rng() * 3;
@@ -1962,7 +2139,7 @@ export class Game {
     }
 
     // 目標が建物・柵の中なら、一番近い外側の点へ読み替える
-    const goal = this.freeTarget(target);
+    const goal = this.freeTarget(target, a.level || 0);
     const dToTarget = Math.hypot(goal.x - a.x, goal.z - a.z);
     if (dToTarget < 0.4) {
       a.path = null;
@@ -1974,7 +2151,7 @@ export class Game {
     // Build 7: A*経路に乗った直後は、直線が見通せてもしばらく経路を辿る。
     // （角の前で lineFree が真偽を細かく行き来し、直線↔経路で向きが振れていた）
     const holdPath = !!a.path && a.pathAge < this.cfg.pathKeep && !targetMoved;
-    const straight = this.nav.lineFree(a.x, a.z, goal.x, goal.z);
+    const straight = this.nav.lineFree(a.x, a.z, goal.x, goal.z, a.level || 0);
     if (straight && !holdPath) {
       a.path = null;
       a.pathTarget = { x: goal.x, z: goal.z };
@@ -1982,7 +2159,7 @@ export class Game {
       return { mx: (goal.x - a.x) / d, mz: (goal.z - a.z) / d };
     }
     if (stale || targetMoved) {
-      const path = this.nav.findPath(a.x, a.z, goal.x, goal.z);
+      const path = this.nav.findPath(a.x, a.z, goal.x, goal.z, a.level || 0);
       a.path = path && path.length ? path : null;
       a.pathTarget = { x: goal.x, z: goal.z };
       a.pathAge = 0;
@@ -2018,7 +2195,7 @@ export class Game {
     if (a.role === ROLE.COP) {
       // Build 7: 追う相手を1フレームごとに入れ替えない（同じ距離に泥棒が2人いると
       // nearest が毎回入れ替わり、警官がその場で左右に揺れる）。
-      const seen = this.pickChaseTarget(a, this.nearest(a, hostile, this.cfg.copVision), dt);
+      const seen = this.pickChaseTarget(a, this.nearest(a, hostile, this.visionRange()), dt);
       const ping = this.pings.find((p) => p.ttl > 0);
       if (seen.agent) {
         target = { x: seen.agent.x, z: seen.agent.z };
@@ -2062,8 +2239,8 @@ export class Game {
         a.ai.spyCover = this.coverPoint(a);
       }
       if (a.ai.spyGoal === 'unlock' && jailed.length) {
-        target = MAP.jailDoor;
-        if (dist(a, MAP.jailDoor) < this.cfg.actionRange - 0.4 && !copNear.agent) act = true;
+        target = this.map.jailDoor;
+        if (dist(a, this.map.jailDoor) < this.cfg.actionRange - 0.4 && !copNear.agent) act = true;
       } else {
         // 怪しまれないよう、警官から一番遠い持ち場へ歩いていく（ダッシュはしない）
         target = a.ai.spyCover || this.patrolPoint(a);
@@ -2126,7 +2303,7 @@ export class Game {
       const wantJail = jailed >= 2 && nearCop > (a.ai.jailGo ? 5 : 8);
       a.ai.jailGo = wantJail;
       if (a.carrying != null) {
-        target = MAP.gate;
+        target = this.map.gate;
         act = false;
       } else if (
         !a.hidden &&
@@ -2143,7 +2320,7 @@ export class Game {
         }
         const b = this.bushAt(a, 9);
         if (b >= 0) {
-          const bush = MAP.bushes[b];
+          const bush = this.map.bushes[b];
           target = bush;
           if (Math.hypot(bush.x - a.x, bush.z - a.z) < bush.r && this.hide(a)) {
             a.ai.hideFor = Math.min(this.cfg.hideMax - 1.2, 2.2 + this.rng() * 1.6);
@@ -2159,11 +2336,11 @@ export class Game {
         if (mate) {
           target = { x: mate.x, z: mate.z };
         } else {
-          target = MAP.jailDoor;
+          target = this.map.jailDoor;
         }
       } else if (wantJail) {
-        target = MAP.jailDoor;
-        if (dist(a, MAP.jailDoor) < this.cfg.actionRange - 0.4) act = true;
+        target = this.map.jailDoor;
+        if (dist(a, this.map.jailDoor) < this.cfg.actionRange - 0.4) act = true;
       } else {
         const available = this.treasures.filter((t) => t.state === 'vault');
         // Build 7: 警官が近くにいるお宝は狙わない。
@@ -2190,8 +2367,8 @@ export class Game {
           }
           target = best;
         } else if (jailed > 0 && !copNear.agent) {
-          target = MAP.jailDoor;
-          if (dist(a, MAP.jailDoor) < this.cfg.actionRange - 0.4) act = true;
+          target = this.map.jailDoor;
+          if (dist(a, this.map.jailDoor) < this.cfg.actionRange - 0.4) act = true;
         } else {
           // お宝が全部警官の近くにある時は、開くまで待つ（警官から離れた場所へ）
           target = threat
@@ -2221,14 +2398,14 @@ export class Game {
         (a.ai.fleeT > 0 && a.ai.fleeX != null ? { x: a.ai.fleeX, z: a.ai.fleeZ } : null);
       const lastStretch = this.securedCount >= this.cfg.treasureRequired - 1;
       if (this.securedCount > 0 && lastStretch) {
-        target = MAP.gate;
+        target = this.map.gate;
         // 泥棒に見られていない時だけ作業する（見られたら15秒拘束→寝返り）
         const watched = this.nearest(
           a,
           (o) => o.state === 'free' && !o.hidden && o.team !== a.team,
           this.cfg.exposeRange + 1.5,
         ).agent;
-        if (!watched && a.ai.returnCd <= 0 && dist(a, MAP.gate) < this.cfg.returnRange - 0.5) {
+        if (!watched && a.ai.returnCd <= 0 && dist(a, this.map.gate) < this.cfg.returnRange - 0.5) {
           act = true;
         }
       } else if (thieves.length) {
@@ -2250,7 +2427,7 @@ export class Game {
         // 警官から逃げるフリ（泥棒らしく見せる）
         const b = this.bushAt(a, 8);
         if (b >= 0 && a.ai.hideCd <= 0) {
-          const bush = MAP.bushes[b];
+          const bush = this.map.bushes[b];
           target = bush;
           if (Math.hypot(bush.x - a.x, bush.z - a.z) < bush.r && this.hide(a)) {
             a.ai.hideFor = Math.min(this.cfg.hideMax - 1.2, 2 + this.rng() * 1.4);
@@ -2361,15 +2538,16 @@ export class Game {
   }
 
   get patrol() {
-    return [
-      { x: -62, z: -53 }, // 銀行前
-      { x: 62, z: -53 }, // 宝石店前
-      { x: 62, z: -30 }, // 美術館前
-      { x: -22, z: -14 }, // 駅前
-      { x: -22, z: 22 }, // 公園
-      { x: 62, z: 34 }, // 商店街
-      { x: 0, z: 60 }, // ゲート前
-      { x: -62, z: 46 }, // 警察署前
+    // Build 8: ステージごとの巡回地点（stagemaps.js）
+    return this.map.patrol || [
+      { x: -62, z: -53 },
+      { x: 62, z: -53 },
+      { x: 62, z: -30 },
+      { x: -22, z: -14 },
+      { x: -22, z: 22 },
+      { x: 62, z: 34 },
+      { x: 0, z: 60 },
+      { x: -62, z: 46 },
     ];
   }
 

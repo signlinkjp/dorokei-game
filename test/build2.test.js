@@ -199,25 +199,27 @@ test('波紋エフェクトは0.75秒ほどで消える', () => {
 });
 
 // ---- ステージ台帳 ---------------------------------------------------------
-test('City が基本ステージで、次のステージは「準備中」として並ぶ', () => {
+test('昼の街が基本ステージで、Build 8 の5ステージがすべて並ぶ', () => {
+  // Build 8: ステージ選択は 昼の街（無料）＋ PRO 4つ（夜・海辺・雪・博物館）
   assert.equal(DEFAULT_STAGE, 'city');
   assert.equal(isStagePlayable('city'), true);
-  assert.equal(stageById('city').name, 'City');
+  assert.equal(stageById('city').name, 'Day City');
+  assert.equal(stageById('city').nameJa, '昼の街');
   assert.equal(stageById('city').available, true);
 
-  const coming = STAGES.filter((s) => !s.available);
-  assert.ok(coming.length >= 2, '次回以降のステージ枠がある');
-  assert.ok(coming.some((s) => s.name === '美術館'), '美術館（Coming Soon）がある');
-  for (const s of coming) {
+  assert.equal(STAGES.length, 5);
+  for (const s of STAGES) {
+    assert.equal(s.available, true);
     assert.equal(s.emoji.length > 0, true);
-    assert.equal(isStagePlayable(s.id), false);
   }
+  const pro = STAGES.filter((s) => s.pro).map((s) => s.id);
+  assert.deepEqual(pro, ['night', 'beach', 'snow', 'museum']);
 });
 
 test('Game は遊べるステージだけを受け付け、制限時間は3/5/7分から選べる', () => {
   const g = new Game({ stage: 'city' });
   assert.equal(g.stage, 'city');
-  assert.throws(() => new Game({ stage: 'museum' }), /ステージ/);
+  assert.throws(() => new Game({ stage: 'atlantis' }), /ステージ/);
   assert.deepEqual(CFG.durations, [180, 300, 420]);
   for (const d of CFG.durations) {
     const game = new Game({ cfg: { duration: d } });

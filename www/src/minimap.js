@@ -19,22 +19,32 @@ export class Minimap {
     this.base = document.createElement('canvas');
     this.base.width = px;
     this.base.height = px;
+    // Build 8: ステージごとの地図（海辺・雪・博物館）に切り替える
+    this.map = MAP;
     this.buildBase();
+  }
+
+  /** ステージのマップに合わせて下地を描き直す */
+  setStage(map) {
+    if (!map || map.id === this.map.id) return false;
+    this.map = map;
+    this.buildBase();
+    return true;
   }
 
   // ワールド座標 → ミニマップ座標
   tx(x) {
-    const b = MAP.bounds;
+    const b = this.map.bounds;
     return ((x - b.minX) / (b.maxX - b.minX)) * this.size;
   }
 
   tz(z) {
-    const b = MAP.bounds;
+    const b = this.map.bounds;
     return ((z - b.minZ) / (b.maxZ - b.minZ)) * this.size;
   }
 
   scaleM(m) {
-    return (m / (MAP.bounds.maxX - MAP.bounds.minX)) * this.size;
+    return (m / (this.map.bounds.maxX - this.map.bounds.minX)) * this.size;
   }
 
   buildBase() {
@@ -42,19 +52,47 @@ export class Minimap {
     const S = this.size;
     g.clearRect(0, 0, S, S);
 
-    // 地面
-    g.fillStyle = '#8ed07e';
+    const decor = (this.map.theme || {}).decor || 'city';
+    // 地面（ステージの色）
+    g.fillStyle =
+      decor === 'beach' ? '#f2deb0' : decor === 'night' ? '#1a2438' : decor === 'snow' ? '#eef6ff' : decor === 'museum' ? '#f7f2e6' : '#8ed07e';
     g.fillRect(0, 0, S, S);
 
-    // 公園
-    g.fillStyle = '#6cc46a';
-    g.beginPath();
-    g.arc(this.tx(-22), this.tz(22), this.scaleM(18), 0, Math.PI * 2);
-    g.fill();
+    // 公園（街らしいステージ）
+    if (decor === 'city' || decor === 'night' || decor === 'snow') {
+      g.fillStyle = decor === 'snow' ? '#dce9f6' : decor === 'night' ? '#20402f' : '#6cc46a';
+      g.beginPath();
+      g.arc(this.tx(-22), this.tz(22), this.scaleM(18), 0, Math.PI * 2);
+      g.fill();
+    }
+
+    // Build 8: 足場の種類（砂・氷）と高さ（歩道橋・2F）
+    for (const z of this.map.zones || []) {
+      if (z.kind === 'sand' || z.kind === 'path') continue;
+      g.fillStyle = z.kind === 'ice' ? 'rgba(150,225,255,0.75)' : 'rgba(255,255,255,0.5)';
+      g.fillRect(this.tx(z.x - z.w / 2), this.tz(z.z - z.d / 2), this.scaleM(z.w), this.scaleM(z.d));
+    }
+    for (const h of this.map.high || []) {
+      g.fillStyle = 'rgba(120,150,200,0.28)';
+      g.fillRect(this.tx(h.x - h.w / 2), this.tz(h.z - h.d / 2), this.scaleM(h.w), this.scaleM(h.d));
+      g.strokeStyle = 'rgba(80,110,160,0.85)';
+      g.setLineDash([3 * this.dpr, 2 * this.dpr]);
+      g.lineWidth = this.dpr;
+      g.strokeRect(this.tx(h.x - h.w / 2), this.tz(h.z - h.d / 2), this.scaleM(h.w), this.scaleM(h.d));
+      g.setLineDash([]);
+    }
+    for (const l of this.map.lasers || []) {
+      g.beginPath();
+      g.moveTo(this.tx(l.x1), this.tz(l.z1));
+      g.lineTo(this.tx(l.x2), this.tz(l.z2));
+      g.strokeStyle = 'rgba(255,60,80,0.7)';
+      g.lineWidth = this.dpr * 1.2;
+      g.stroke();
+    }
 
     // 道路
-    g.fillStyle = '#c8d4e2';
-    for (const r of MAP.roads) {
+    g.fillStyle = decor === 'night' ? '#3b455c' : decor === 'beach' ? '#c79a63' : decor === 'museum' ? '#e8dfcd' : '#c8d4e2';
+    for (const r of this.map.roads) {
       g.fillRect(
         this.tx(r.x - r.w / 2),
         this.tz(r.z - r.d / 2),
@@ -64,13 +102,13 @@ export class Minimap {
     }
 
     // 建物
-    for (const o of MAP.obstacles) {
+    for (const o of this.map.obstacles) {
       if (o.kind === 'car') continue;
       const x = this.tx(o.x - o.w / 2);
       const y = this.tz(o.z - o.d / 2);
       const w = this.scaleM(o.w);
       const h = this.scaleM(o.d);
-      g.fillStyle = '#ffffff';
+      g.fillStyle = decor === 'night' ? '#4a5670' : '#ffffff';
       g.fillRect(x, y, w, h);
       g.strokeStyle = '#8fa4bd';
       g.lineWidth = Math.max(1, this.dpr * 0.8);
@@ -78,7 +116,7 @@ export class Minimap {
     }
 
     // 牢屋
-    const jail = MAP.jail;
+    const jail = this.map.jail;
     g.fillStyle = '#e8eef7';
     g.fillRect(
       this.tx(jail.x - jail.w / 2),
@@ -96,7 +134,7 @@ export class Minimap {
     );
 
     // 脱出ゲート
-    const gate = MAP.gate;
+    const gate = this.map.gate;
     g.fillStyle = '#39c98a';
     g.fillRect(
       this.tx(gate.x - gate.w / 2),
@@ -179,8 +217,8 @@ export class Minimap {
 
     // Build 4: 牢屋と脱出ゲートの位置を点滅サインで示す
     const now = (typeof performance !== 'undefined' ? performance.now() : Date.now()) / 1000;
-    this.marker(g, this.tx(MAP.jail.x), this.tz(MAP.jail.z), 'JAIL', '#2f6fd8', now, 0);
-    this.marker(g, this.tx(MAP.gate.x), this.tz(MAP.gate.z), 'EXIT', '#1fae6b', now, 1.4);
+    this.marker(g, this.tx(this.map.jail.x), this.tz(this.map.jail.z), 'JAIL', '#2f6fd8', now, 0);
+    this.marker(g, this.tx(this.map.gate.x), this.tz(this.map.gate.z), 'EXIT', '#1fae6b', now, 1.4);
 
     // 仲間と近くの相手
     for (const a of game.agents) {

@@ -1,6 +1,7 @@
 import UIKit
 import Capacitor
 import AVFoundation
+import StoreKit
 
 @UIApplicationMain
 class AppDelegate: UIResponder, UIApplicationDelegate {
@@ -55,5 +56,188 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
                                           sessionRole: connectingSceneSession.role)
         config.delegateClass = SceneDelegate.self
         return config
+    }
+}
+
+
+/// Build 8: DOROKEI のブリッジ。`cap sync` の packageClassList に頼らず、
+/// PRO の StoreKit プラグインをここで直接渡す（クラスが無ければビルドエラーになる）。
+final class DorokeiBridgeViewController: CAPBridgeViewController {
+    override func capacitorDidLoad() {
+        bridge?.registerPluginInstance(StoreKitPlugin())
+    }
+}
+
+/* DOROKEI PRO（4ステージ解放）の StoreKit 2 ブリッジ。
+   非消耗型の1アイテム。ここは Apple が言ったことだけを返し、画面の判断は
+   www/src/iap.js が持つ。失敗には必ず短い `SK: …` の理由を付ける。
+
+     getProducts  → 商品が空なら `SK: empty`（App Store Connect に商品が無い）
+     purchase     → `SK: empty <id>`、または Apple のエラー文
+     restore      → AppStore.sync() のエラー（購入済みなら entitled が正） */
+@objc(StoreKitPlugin)
+public class StoreKitPlugin: CAPPlugin, CAPBridgedPlugin {
+    public let identifier = "StoreKitPlugin"
+    public let jsName = "StoreKit"
+    public let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "getProducts", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "entitlement", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "purchase", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "restore", returnType: CAPPluginReturnPromise)
+    ]
+
+    static let defaultProductId = "jp.signlink.Dorokei.pro"
+
+    private var updatesTask: Task<Void, Never>?
+
+    override public func load() {
+        guard #available(iOS 15.0, *) else { return }
+        // ほかの端末からの購入や、途中で止まった購入をここで受け取って完了させる
+        updatesTask = Task.detached {
+            for await result in Transaction.updates {
+                if case .verified(let transaction) = result {
+                    await transaction.finish()
+                }
+            }
+        }
+    }
+
+    deinit {
+        updatesTask?.cancel()
+    }
+
+    private func productId(_ call: CAPPluginCall) -> String {
+        let value = call.getString("id") ?? StoreKitPlugin.defaultProductId
+        return value.isEmpty ? StoreKitPlugin.defaultProductId : value
+    }
+
+    private static func reason(_ error: Error) -> String {
+        let text = error.localizedDescription.replacingOccurrences(of: "\n", with: " ")
+        return text.isEmpty ? "unknown error" : text
+    }
+
+    @objc public func getProducts(_ call: CAPPluginCall) {
+        guard #available(iOS 15.0, *) else {
+            call.reject("SK: needs iOS 15", "SK_IOS", nil)
+            return
+        }
+        let ids = call.getArray("ids", String.self) ?? [StoreKitPlugin.defaultProductId]
+        Task {
+            do {
+                let products = try await Product.products(for: ids)
+                let list: [[String: Any]] = products.map { product in
+                    [
+                        "id": product.id,
+                        "displayName": product.displayName,
+                        "description": product.description,
+                        "displayPrice": product.displayPrice,
+                        "price": "\(product.price)",
+                        "currencyCode": product.priceFormatStyle.currencyCode
+                    ]
+                }
+                var answer: [String: Any] = ["products": list, "ids": ids]
+                if list.isEmpty {
+                    answer["diag"] = "SK: empty"
+                    answer["message"] = "SK: empty — App Store returned no product for \(ids.joined(separator: ", ")). The product must exist in App Store Connect as 提出準備完了 and the paid apps agreement must be active."
+                }
+                call.resolve(answer)
+            } catch {
+                call.reject("SK: \(StoreKitPlugin.reason(error))", "SK_ERROR", error)
+            }
+        }
+    }
+
+    @objc public func entitlement(_ call: CAPPluginCall) {
+        guard #available(iOS 15.0, *) else {
+            call.resolve(["entitled": false, "diag": "SK: needs iOS 15"])
+            return
+        }
+        let id = productId(call)
+        Task {
+            let owned = await StoreKitPlugin.owns(id)
+            call.resolve(["entitled": owned])
+        }
+    }
+
+    @objc public func purchase(_ call: CAPPluginCall) {
+        guard #available(iOS 15.0, *) else {
+            call.reject("SK: needs iOS 15", "SK_IOS", nil)
+            return
+        }
+        let id = productId(call)
+        Task { @MainActor in
+            do {
+                guard let product = try await Product.products(for: [id]).first else {
+                    call.reject("SK: empty \(id)", "SK_EMPTY", nil)
+                    return
+                }
+                switch try await product.purchase() {
+                case .success(let verification):
+                    switch verification {
+                    case .verified(let transaction):
+                        await transaction.finish()
+                        call.resolve([
+                            "status": "success",
+                            "entitled": true,
+                            "transactionId": String(transaction.id)
+                        ])
+                    case .unverified:
+                        call.resolve([
+                            "status": "failed",
+                            "entitled": false,
+                            "reason": "unverified",
+                            "diag": "SK: unverified"
+                        ])
+                    }
+                case .pending:
+                    call.resolve(["status": "pending", "entitled": false])
+                case .userCancelled:
+                    call.resolve(["status": "cancelled", "entitled": false])
+                @unknown default:
+                    call.resolve([
+                        "status": "failed",
+                        "entitled": false,
+                        "reason": "unknown",
+                        "diag": "SK: unknown purchase result"
+                    ])
+                }
+            } catch {
+                call.reject("SK: \(StoreKitPlugin.reason(error))", "SK_ERROR", error)
+            }
+        }
+    }
+
+    @objc public func restore(_ call: CAPPluginCall) {
+        guard #available(iOS 15.0, *) else {
+            call.resolve(["entitled": false, "diag": "SK: needs iOS 15"])
+            return
+        }
+        let id = productId(call)
+        Task {
+            var syncError: String?
+            do {
+                try await AppStore.sync()
+            } catch {
+                // サインインのシートを閉じても、下の確認はこの端末の知識で答える
+                syncError = "SK: \(StoreKitPlugin.reason(error))"
+            }
+            let owned = await StoreKitPlugin.owns(id)
+            var answer: [String: Any] = ["entitled": owned]
+            if let syncError = syncError, !owned {
+                answer["diag"] = syncError
+            }
+            call.resolve(answer)
+        }
+    }
+
+    /// 検証済みで、取り消されていない購入だけ true
+    static func owns(_ productID: String) async -> Bool {
+        for await result in Transaction.currentEntitlements {
+            guard case .verified(let transaction) = result else { continue }
+            if transaction.productID == productID && transaction.revocationDate == nil {
+                return true
+            }
+        }
+        return false
     }
 }
