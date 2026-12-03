@@ -110,8 +110,15 @@ export const CFG = Object.freeze({
   whistleCooldown: 14,
   pingTtl: 4.0,
   freeImmunity: 2.0,
-  exposeRange: 7.5,
-  exposeAfter: 0.15,
+  // ---- Build 10: 行動目撃型の発覚（2026-12-03 合意）----
+  // 旧「7.5m で 0.15秒」の即バレを廃止。怪しい行動をしている最中に、
+  // 見た目と同じ側の本物メンバーから 5.5m 以内で 0.6秒以上見られ続けると発覚する。
+  exposeRange: 5.5,
+  exposeAfter: 0.6,
+  spyGateLinger: 0.9, // 警察スパイがゲート付近で怪しまれるまでの秒数
+  whistleSuspicion: 7, // 泥棒スパイが通報した直後に怪しまれる秒数
+  lootPickRange: 2.6, // ゲートに積まれたお宝を拾える距離（泥棒スパイ）
+  returnHomeRange: 2.6, // 元の台座に戻せる距離（泥棒スパイ）
   detainTime: 10, // スパイ発覚後の拘束秒数（Build 5: 15 → 10 に短縮・トモアキさん指定）
   copVision: 11, // Build 4: 運搬中の泥棒を見つける距離
   thiefDodge: 9.0,
@@ -161,6 +168,8 @@ export const CFG = Object.freeze({
   minPlayers: 4,
   maxPlayers: 10,
   players: 8, // 既定（警察3・泥棒5）
+  // Build 10: 泥棒の勝ち条件。majority = お宝の過半数（3個中2・4個中3・5個中3）、all = 全確保
+  treasureRule: 'majority',
 });
 
 /**
@@ -169,8 +178,9 @@ export const CFG = Object.freeze({
  *   10人 → 警察4・泥棒6
  */
 export function splitTeams(total = 8) {
+  // Build 10: 4人戦は 警察1 vs 泥棒3 だと泥棒が圧倒的有利なので 2 vs 2 に変更（2026-12-03 合意）
   const table = {
-    4: [1, 3],
+    4: [2, 2],
     5: [2, 3],
     6: [2, 4],
     7: [3, 4],
@@ -192,6 +202,17 @@ export function treasureCountFor(total = 8) {
   if (n <= 5) return 3;
   if (n <= 7) return 4;
   return 5;
+}
+
+/**
+ * Build 10: 泥棒が勝つために運ぶお宝の数。
+ *  - majority（標準）：配置されたお宝の過半数以上（3個中2・4個中3・5個中3）
+ *  - all（ハード）：全部（3個中3・4個中4・5個中5）
+ */
+export function treasureRequiredFor(count, rule = 'majority') {
+  const n = Math.max(1, Math.round(Number(count) || 1));
+  if (rule === 'all') return n;
+  return Math.floor(n / 2) + 1;
 }
 
 // ---- 街のデータ（Build 8: ステージごとのマップは stagemaps.js） -------------
@@ -680,10 +701,13 @@ export class Game {
     this.players = this.split.total;
     // Build 4: 人数に合わせてお宝の必要数を自動調整（4人=3個 / 6人=4個 / 8〜10人=5個）
     const treasureGoal = opts.treasureCount ?? treasureCountFor(this.players);
+    // Build 10: 勝利条件は「過半数（標準）」または「全確保（ハード）」
+    this.treasureRule = opts.treasureRule ?? this.cfg.treasureRule ?? 'majority';
     this.cfg = {
       ...this.cfg,
+      treasureRule: this.treasureRule,
       treasureCount: Math.min(this.cfg.treasureSpots, treasureGoal),
-      treasureRequired: treasureGoal,
+      treasureRequired: treasureRequiredFor(treasureGoal, this.treasureRule),
     };
     this.rng = mulberry32(this.seed);
     this.autoplay = !!opts.autoplay;
@@ -694,6 +718,8 @@ export class Game {
     this.time = this.cfg.duration;
     // Build 7: 牢屋の前に警官が張っているか（13m で ON / 16m で OFF のヒステリシス）
     this.jailGuard = false;
+    // Build 10: 土壇場でゲートを見張る警官（1人だけ）
+    this.gateGuardId = null;
     // Build 7: タッチ救出の担当者（牢屋に一番近い泥棒1人）
     this.rescuerId = null;
     // Build 7: 盗まれていないお宝の案内＆移動までの残り秒数
@@ -768,6 +794,11 @@ export class Game {
         betrayUsed: false, // 強制転向は1試合1回まで
         detainLeft: 0, // 「拘束」残り秒数
         detainedFrom: null, // 発覚前の陣営
+        // ---- Build 10: 行動目撃型の発覚 ----
+        spySeenT: 0, // 怪しい行動を見られ続けている秒数（cfg.exposeAfter で発覚）
+        spyAct: null, // いまの怪しい行動（unlock / carry / gate / return / whistle）
+        gateLinger: 0, // 警察スパイがゲート付近に居続けている秒数
+        spyWhistleT: 0, // 通報直後に「怪しい」とみなされる残り秒数
         moving: false,
         jailSlot: -1,
         path: null,
@@ -792,9 +823,10 @@ export class Game {
           hideCd: 0,
           fleeT: 0, // Build 5: 逃げ続ける残り秒数（警官との境目での振動防止）
           returnCd: 0, // お宝を戻したあとのクールタイム（潜入捜査官）
-          spyGoal: 'roam', // 人狼警察の狙い（unlock / cover / roam）
+          spyGoal: 'roam', // 人狼警察の狙い（unlock / steal / cover）
           spyHold: 0, // その狙いを持ち続ける残り秒数
           spyCover: null, // 警官から離れた持ち場
+          spyLoot: null, // 警察の姿のスパイが狙っているお宝
           // ---- Build 7（AI のバタつき対策）----
           chaseId: -1, // 警察が追っている相手（毎フレーム入れ替えない）
           chaseT: 0, // その相手を追い続ける残り秒数
@@ -860,13 +892,18 @@ export class Game {
     this.input.z = z || 0;
   }
 
-  /** ボタンを押した瞬間の即時アクション（隠れる・捜索） */
+  /** ボタンを押した瞬間の即時アクション（隠れる・捜索・泥棒スパイの拾う／戻す／通報） */
   setAction(down) {
     const wasDown = this.input.action;
     this.input.action = !!down;
     if (wasDown || !down) return;
     const p = this.player;
     if (!p || p.state !== 'free') return;
+    if (p.role === ROLE.THIEF_SPY) {
+      // Build 10: 泥棒スパイは「拾う／戻す／通報」の1ボタンだけ
+      this.pressSpyAction(p);
+      return;
+    }
     if (p.looks === 'thief') {
       if (p.hidden) this.unhide(p);
       else this.hide(p);
@@ -942,39 +979,91 @@ export class Game {
     return true;
   }
 
-  /** スパイの現場を目撃した相手陣営（見つかると発覚する） */
+  /**
+   * Build 10: スパイの現場を目撃できる相手。
+   * 「見た目と同じ側の本物メンバー」（例：警察の姿のスパイは本物の警官）だけが
+   * cfg.exposeRange（5.5m）以内で見ると発覚させられる。
+   * 向こう陣営でもスパイ（isSpy）は目撃者になれない。
+   */
   witnessOf(agent) {
-    const found = this.nearest(
-      agent,
-      (o) =>
-        o !== agent &&
-        o.state === 'free' &&
-        o.team !== agent.team &&
-        !o.hidden &&
-        dist(agent, o) <= this.cfg.exposeRange,
-      this.cfg.exposeRange,
-    );
+    const isRealLookout = (o) =>
+      o !== agent &&
+      o.state === 'free' &&
+      !o.hidden &&
+      !o.isSpy &&
+      o.team !== agent.team &&
+      o.looks === agent.looks &&
+      dist(agent, o) <= this.cfg.exposeRange;
+    const found = this.nearest(agent, isRealLookout, this.cfg.exposeRange);
     return found.agent || null;
   }
 
   /**
+   * Build 10: いまの「怪しい行動」の種類。何もしていなければ null。
+   *  警察の姿のスパイ（本性：泥棒）… 牢屋の解錠中／お宝を運んでいる／ゲート付近に居続ける
+   *  泥棒の姿のスパイ（本性：警察）… お宝を戻している（運搬中）／通報した直後
+   */
+  spyActOf(agent) {
+    if (!agent || !agent.isSpy || agent.state !== 'free') return null;
+    if (agent.role === ROLE.COP_SPY) {
+      if (agent.actionT > 0) return 'unlock';
+      if (agent.carrying != null) return 'carry';
+      if ((agent.gateLinger || 0) >= this.cfg.spyGateLinger) return 'gate';
+      return null;
+    }
+    if (agent.role === ROLE.THIEF_SPY) {
+      if (agent.carrying != null || agent.actionT > 0) return 'return';
+      if ((agent.spyWhistleT || 0) > 0) return 'whistle';
+      return null;
+    }
+    return null;
+  }
+
+  /**
+   * Build 10: 怪しい行動を cfg.exposeAfter（0.6秒）以上見られ続けたら発覚。
+   * 見られなくなったらカウントは 0 に戻る（すれ違っただけではバレない）。
+   */
+  updateSpySuspicion(agent, dt) {
+    const act = this.spyActOf(agent);
+    agent.spyAct = act;
+    if (!act) {
+      agent.spySeenT = 0;
+      return;
+    }
+    const witness = this.witnessOf(agent);
+    if (!witness) {
+      agent.spySeenT = 0;
+      return;
+    }
+    agent.spySeenT += dt;
+    if (agent.spySeenT >= this.cfg.exposeAfter) this.expose(agent, witness);
+  }
+
+  /**
    * Build 4: スパイ作業中の「⚠ 接近！」アラート。
-   * 相手陣営（自分を発覚させられる側）が cfg.spyAlertRange（14m）以内に入ったら知らせる。
-   * 発覚する距離（7.5m）より手前で気づけるので、駆け引きできる。
+   * 発覚させられる側（見た目と同じ側の本物）が cfg.spyAlertRange 以内に入ったら知らせる。
    */
   spyAlert(agent) {
     if (!agent || !agent.isSpy || agent.state !== 'free') return null;
     const found = this.nearest(
       agent,
-      (o) => o !== agent && o.state === 'free' && !o.hidden && o.team !== agent.team,
+      (o) =>
+        o !== agent &&
+        o.state === 'free' &&
+        !o.hidden &&
+        !o.isSpy &&
+        o.team !== agent.team &&
+        o.looks === agent.looks,
       this.cfg.spyAlertRange + 0.01,
     );
     if (!found.agent) return null;
     return {
       dist: found.dist,
       agent: found.agent,
-      danger: found.dist <= this.cfg.exposeRange + 2.5,
-      working: agent.actionT > 0,
+      danger: found.dist <= this.cfg.exposeRange + 1.5,
+      working: agent.spyAct != null,
+      seen: agent.spySeenT || 0,
+      need: this.cfg.exposeAfter,
     };
   }
 
@@ -1039,7 +1128,8 @@ export class Game {
     if (thief.carrying != null) {
       const t = this.treasures[thief.carrying];
       thief.carrying = null;
-      if (t) this.hideBackTreasure(t);
+      if (t && t.state === 'returning') this.restoreTreasureHome(t);
+      else if (t) this.hideBackTreasure(t);
     }
     thief.hidden = false;
     thief.disguise = null;
@@ -1159,12 +1249,13 @@ export class Game {
     if (agent.betrayUsed) return false;
     agent.exposed = true;
     this.stats.exposures++;
+    agent.spySeenT = 0;
     this.detain(agent, witness);
     this.pushEvent({
       type: 'expose',
       by: agent.id,
       witness: witness?.id ?? null,
-      label: `⚠️ 正体発覚! ${agent.name} → 牢屋で${this.cfg.detainTime}秒拘束`,
+      label: `⚠️ スパイ発覚！ ${agent.name} は${this.cfg.detainTime}秒拘束 → 見た目どおりの陣営へ寝返り`,
     });
     return true;
   }
@@ -1174,7 +1265,8 @@ export class Game {
     if (agent.carrying != null) {
       const t = this.treasures[agent.carrying];
       agent.carrying = null;
-      if (t) this.hideBackTreasure(t);
+      if (t && t.state === 'returning') this.restoreTreasureHome(t);
+      else if (t) this.hideBackTreasure(t);
     }
     agent.hidden = false;
     agent.hideLeft = 0;
@@ -1185,6 +1277,10 @@ export class Game {
     agent.state = 'detained';
     agent.detainLeft = this.cfg.detainTime;
     agent.detainedFrom = agent.team;
+    agent.spyAct = null;
+    agent.spySeenT = 0;
+    agent.gateLinger = 0;
+    agent.spyWhistleT = 0;
     const slot = this.freeJailSlot();
     agent.jailSlot = slot;
     agent.x = this.map.jailSlots[slot].x;
@@ -1227,7 +1323,7 @@ export class Game {
       by: agent.id,
       from,
       to: agent.team,
-      label: `🎭 ${agent.name}が${toLabel}へ寝返った!`,
+      label: `🎭 ${agent.name}がスパイ発覚！${toLabel}へ寝返った！`,
     });
     return true;
   }
@@ -1336,7 +1432,10 @@ export class Game {
 
   pickup(agent, treasure) {
     if (treasure.state !== 'vault') return false;
-    if (agent.role === ROLE.THIEF_SPY) return false; // 潜入捜査官は運ばない
+    // Build 10: 泥棒の姿のスパイ（本性：警察）はお宝を盗めない（元の台座に戻す専門）。
+    // 警察の姿のスパイ（本性：泥棒）は警察の服のままお宝を運べる。
+    const canSteal = agent.role === ROLE.COP_SPY || (agent.looks === 'thief' && agent.role !== ROLE.THIEF_SPY);
+    if (!canSteal) return false;
     treasure.state = 'carried';
     treasure.carrier = agent.id;
     agent.carrying = treasure.id;
@@ -1347,17 +1446,35 @@ export class Game {
 
   deliver(agent) {
     const t = this.treasures[agent.carrying];
-    if (!t) return false;
+    if (!t || t.state !== 'carried') return false;
     t.state = 'secured';
     t.carrier = null;
     agent.carrying = null;
     this.stats.secured = this.securedCount;
+    // Build 10: ゲートに積まれたお宝は、ゲート前に並べて置く（泥棒スパイが拾って戻す）
+    const n = this.securedCount - 1;
+    const gate = this.map.gate;
+    t.x = gate.x + (n - 1) * 1.7;
+    t.z = gate.z + 1.4;
+    t.y = 0;
     this.pushEvent({
       type: 'deliver',
       by: agent.id,
       label: `お宝を搬出! (${this.securedCount}/${this.cfg.treasureRequired})`,
     });
     return true;
+  }
+
+  /** Build 10: 運搬中に確保された「戻し中」のお宝を元の台座へ戻す */
+  restoreTreasureHome(t) {
+    if (!t) return null;
+    t.state = 'vault';
+    t.x = t.home.x;
+    t.z = t.home.z;
+    t.y = t.home.y || 0;
+    t.carrier = null;
+    this.stats.secured = this.securedCount;
+    return t;
   }
 
   /** お宝を街のどこか（候補スポット）へランダムに隠し戻す */
@@ -1455,26 +1572,123 @@ export class Game {
     return out;
   }
 
-  /** 泥棒側スパイ: 脱出ゲートへ運ばれたお宝を隠し戻す */
-  returnTreasure(agent) {
-    if (this.phase !== 'playing' || agent.role !== ROLE.THIEF_SPY) return false;
-    const secured = this.treasures.filter((t) => t.state === 'secured');
-    if (!secured.length) return false;
-    const t = secured[Math.floor(this.rng() * secured.length)];
-    this.hideBackTreasure(t);
+  /**
+   * Build 10: ゲートに運ばれたお宝を、泥棒の姿のスパイが元の台座へ戻すための操作。
+   *   ① ゲートで「拾う」→ ② 光る台座（元の位置）まで運ぶ → ③「戻す」
+   * 元の位置以外には置けない。途中で確保されたら、お宝はその場で台座に戻る。
+   */
+  securedTreasures() {
+    return this.treasures.filter((t) => t.state === 'secured');
+  }
+
+  nearestSecured(agent, range = this.cfg.lootPickRange) {
+    let best = null;
+    let bd = range;
+    for (const t of this.treasures) {
+      if (t.state !== 'secured') continue;
+      const d = Math.hypot(t.x - agent.x, t.z - agent.z);
+      if (d <= bd) {
+        bd = d;
+        best = t;
+      }
+    }
+    return best;
+  }
+
+  /** ゲートに積まれたお宝を拾う（泥棒スパイ） */
+  pickupReturnLoot(agent) {
+    if (this.phase !== 'playing') return false;
+    if (!agent || agent.state !== 'free' || agent.role !== ROLE.THIEF_SPY) return false;
+    if (agent.carrying != null) return false;
+    if (agent.ai.returnCd > 0) return false;
+    const t = this.nearestSecured(agent);
+    if (!t) return false;
+    t.state = 'returning';
+    t.carrier = agent.id;
+    agent.carrying = t.id;
+    agent.hidden = false;
+    this.pushEvent({
+      type: 'returnPickup',
+      by: agent.id,
+      treasure: t.id,
+      label: `🕵️ ${agent.name}がゲートのお宝を持ち上げた（台座へ戻す）`,
+    });
+    return true;
+  }
+
+  /** 運んでいるお宝を元の台座（home）に戻す。元の位置以外では置けない */
+  placeReturned(agent) {
+    if (this.phase !== 'playing') return false;
+    if (!agent || agent.carrying == null || agent.role !== ROLE.THIEF_SPY) return false;
+    const t = this.treasures[agent.carrying];
+    if (!t || t.state !== 'returning') return false;
+    if (Math.hypot(agent.x - t.home.x, agent.z - t.home.z) > this.cfg.returnHomeRange) return false;
+    t.state = 'vault';
+    t.x = t.home.x;
+    t.z = t.home.z;
+    t.y = t.home.y || 0;
+    t.carrier = null;
+    agent.carrying = null;
+    agent.actionT = 0;
+    agent.ai.returnCd = this.cfg.returnCooldown;
     this.stats.returns++;
     this.stats.secured = this.securedCount;
-    agent.ai.returnCd = this.cfg.returnCooldown;
-    this.pushEvent({ type: 'return', by: agent.id, label: `お宝が戻された! (${this.securedCount}/${this.cfg.treasureRequired})` });
+    this.pushEvent({
+      type: 'return',
+      by: agent.id,
+      treasure: t.id,
+      label: `💎 お宝が元の台座に戻された! (${this.securedCount}/${this.cfg.treasureRequired})`,
+    });
     return true;
   }
 
   /**
-   * Build 4: 旧アクションは廃止。潜入捜査官の仕事は「ゲートに運ばれたお宝を戻す」だけ。
-   * （呼び出し側の互換のために残してあるが、何も起きない）
+   * Build 10: 泥棒スパイの1ボタン操作。
+   *  お宝を運んでいる → 台座の上なら「戻す」
+   *  ゲートの近く     → 「拾う」
+   *  それ以外         → 「通報（ホイッスル）」
    */
-  whistle() {
-    return false;
+  pressSpyAction(agent) {
+    if (this.phase !== 'playing' || !agent || agent.state !== 'free') return false;
+    if (agent.carrying != null) return this.placeReturned(agent);
+    if (this.nearestSecured(agent)) return this.pickupReturnLoot(agent);
+    return this.whistle(agent);
+  }
+
+  /**
+   * Build 10: 泥棒の姿のスパイのホイッスル通報。
+   * 近くの泥棒か、まだ盗まれていないお宝の位置を警官に知らせる（ピンが立つ）。
+   * 通報した直後（cfg.whistleSuspicion 秒）は本物の泥棒に見られると発覚する。
+   */
+  whistle(agent) {
+    if (this.phase !== 'playing' || !agent || agent.state !== 'free') return false;
+    if (agent.role !== ROLE.THIEF_SPY) return false;
+    if (agent.whistleCd > 0) return false;
+    const mate = this.nearest(
+      agent,
+      (o) => o.state === 'free' && o.role === ROLE.THIEF,
+      this.cfg.whistleRange,
+    );
+    const vault = this.treasures
+      .filter((t) => t.state === 'vault')
+      .sort(
+        (a, b) =>
+          Math.hypot(a.x - agent.x, a.z - agent.z) - Math.hypot(b.x - agent.x, b.z - agent.z),
+      )[0];
+    if (!mate.agent && !vault) return false;
+    agent.whistleCd = this.cfg.whistleCooldown;
+    agent.spyWhistleT = this.cfg.whistleSuspicion;
+    const x = mate.agent ? mate.agent.x : vault.x;
+    const z = mate.agent ? mate.agent.z : vault.z;
+    this.pings = this.pings.filter((p) => p.type !== 'whistle');
+    this.pings.push({ x, z, ttl: this.cfg.pingTtl, type: 'whistle', target: mate.agent?.id ?? null });
+    this.stats.whistles++;
+    this.pushEvent({
+      type: 'whistle',
+      by: agent.id,
+      label: mate.agent ? `📣 ${agent.name}が通報！${mate.agent.name}の位置が警官に知れた` : '📣 通報！お宝の位置が警官に知れた',
+    });
+    return true;
   }
 
   pushEvent(e) {
@@ -1519,7 +1733,10 @@ export class Game {
     this.t += dt;
     this.time = Math.max(0, this.time - dt);
     this.updateJailGuard();
+    this.updateGateGuard();
     for (const a of this.agents) this.tickAgent(a, dt);
+    // Build 10: 怪しい行動を本物の相手陣営に見られ続けていないかを判定（0.6秒で発覚）
+    for (const a of this.agents) this.updateSpySuspicion(a, dt);
     // Build 4: キャラ同士が同じ位置に重なって「1人に見える」のを防ぐ
     this.separateAgents();
     // Build 6: 押し合いのあとにもう一度だけ確保判定をする。
@@ -1556,6 +1773,39 @@ export class Game {
     else if (d > 16) this.jailGuard = false;
   }
 
+  /**
+   * Build 10: 「あと1個で泥棒の勝ち」の時、ゲートに一番近い警官を1人だけ見張りにする。
+   * お宝の前ではなく出口を守る、警察らしい動きで、多数決ルールの泥棒有利を埋める。
+   */
+  updateGateGuard() {
+    if (this.securedCount < this.cfg.treasureRequired - 1) {
+      this.gateGuardId = null;
+      return;
+    }
+    // 一度決めた見張りは、遠ざかった/捕まった時だけ交代する（2人での振り替えを防ぐ）
+    const cur = this.gateGuardId != null ? this.agents.find((a) => a.id === this.gateGuardId) : null;
+    if (
+      cur &&
+      cur.role === ROLE.COP &&
+      cur.state === 'free' &&
+      !cur.exposed &&
+      Math.hypot(cur.x - this.map.gate.x, cur.z - this.map.gate.z) <= 22
+    ) {
+      return;
+    }
+    let best = null;
+    let bd = Infinity;
+    for (const a of this.agents) {
+      if (a.role !== ROLE.COP || a.state !== 'free' || a.exposed) continue;
+      const d = Math.hypot(a.x - this.map.gate.x, a.z - this.map.gate.z);
+      if (d < bd) {
+        bd = d;
+        best = a;
+      }
+    }
+    this.gateGuardId = best ? best.id : null;
+  }
+
   tickAgent(a, dt) {
     if (a.state === 'jailed') {
       a.actionT = 0;
@@ -1580,6 +1830,14 @@ export class Game {
     a.searchCd = Math.max(0, a.searchCd - dt);
     a.touchCd = Math.max(0, a.touchCd - dt);
     a.escapeT = Math.max(0, a.escapeT - dt);
+    a.spyWhistleT = Math.max(0, (a.spyWhistleT || 0) - dt);
+    // Build 10: 警察の姿のスパイは、ゲート付近に居続けるだけで怪しまれる
+    if (a.role === ROLE.COP_SPY) {
+      const nearGate = dist(a, this.map.gate) < 7;
+      a.gateLinger = nearGate ? (a.gateLinger || 0) + dt : 0;
+    } else {
+      a.gateLinger = 0;
+    }
     // Build 7: 逃げ続ける残り秒数をここで減らす（泥棒と潜入捜査官の両方が使う）
     a.ai.fleeT = Math.max(0, (a.ai.fleeT || 0) - dt);
     if (a.ai.fleeT <= 0) {
@@ -1659,11 +1917,10 @@ export class Game {
     }
     this.updateElevation(a);
 
-    // お宝を拾う（泥棒の見た目・潜入捜査官は拾わない・お宝持ちは拾わない）
+    // お宝を拾う（泥棒の見た目と、警察の姿のスパイ。泥棒スパイは拾わない）
     if (
       a.carrying == null &&
-      a.looks === 'thief' &&
-      a.role !== ROLE.THIEF_SPY &&
+      (a.role === ROLE.COP_SPY || (a.looks === 'thief' && a.role !== ROLE.THIEF_SPY)) &&
       !a.hidden
     ) {
       const t = this.treasures.find(
@@ -1699,11 +1956,8 @@ export class Game {
       if (a.role === ROLE.COP_SPY && a.unlockCd <= 0) {
         acting = true;
         a.actionT += dt;
-        const witness = this.witnessOf(a);
-        if (witness) {
-          if (a.actionT > this.cfg.exposeAfter) this.expose(a, witness);
-          return; // 拘束されたのでこのフレームの行動はここまで
-        }
+        // Build 10: 見られ続けていれば updateSpySuspicion が 0.6秒で発覚させる。
+        // ここでは「見たら即中断」せず、解錠作業を続ける（見られ続けた時だけバレる）。
         if (a.actionT >= this.cfg.actionTime) {
           a.actionT = 0;
           a.unlockCd = this.cfg.unlockCooldown;
@@ -1721,25 +1975,16 @@ export class Game {
         }
       }
     }
-    // 脱出ゲート前のゲージ（潜入捜査官がお宝を戻す）
-    if (
-      !acting &&
-      nearGate &&
-      act &&
-      a.role === ROLE.THIEF_SPY &&
-      this.securedCount > 0 &&
-      a.ai.returnCd <= 0
-    ) {
-      acting = true;
-      a.actionT += dt;
-      const witness = this.witnessOf(a);
-      if (witness) {
-        if (a.actionT > this.cfg.exposeAfter) this.expose(a, witness);
-        return; // 拘束されたのでこのフレームの行動はここまで
-      }
-      if (a.actionT >= this.cfg.actionTime) {
-        a.actionT = 0;
-        this.returnTreasure(a);
+    // Build 10: 泥棒の姿のスパイは「拾う／戻す」の1ボタン（CPU も同じ操作を通す）
+    if (!acting && a.role === ROLE.THIEF_SPY && act) {
+      const loot = a.carrying != null ? this.treasures[a.carrying] : this.nearestSecured(a);
+      const atHome =
+        a.carrying != null &&
+        loot &&
+        Math.hypot(a.x - loot.home.x, a.z - loot.home.z) <= this.cfg.returnHomeRange;
+      if ((a.carrying != null && atHome) || (a.carrying == null && loot)) {
+        acting = true;
+        this.pressSpyAction(a);
       }
     }
     if (!acting) a.actionT = Math.max(0, a.actionT - dt * 2);
@@ -2205,6 +2450,10 @@ export class Game {
         act = a.ai.dashT > 0; // 追跡ダッシュ
       } else if (ping && ping.target != null) {
         target = { x: ping.x, z: ping.z };
+      } else if (this.securedCount >= this.cfg.treasureRequired - 1 && this.gateGuardId === a.id) {
+        // Build 10: あと1個運ばれたら負け、という土壇場では1人がゲートを見張る。
+        // （お宝の前での待ち伏せではなく、運び込まれる出口を守る警察らしい動き）
+        target = { x: this.map.gate.x + (a.x > this.map.gate.x ? 7 : -7), z: this.map.gate.z - 8 };
       } else {
         target = this.patrolPoint(a);
         // 茂みのそばを通ったら捜索して、隠れている泥棒を炙り出す
@@ -2213,9 +2462,7 @@ export class Game {
         }
       }
     } else if (a.role === ROLE.COP_SPY) {
-      // 内通者: 誰も見ていない隙に牢屋を解錠する。
-      // Build 4: 警官が近づくたびに「牢屋↔持ち場」を往復してガクついていたので、
-      // 狙いは数秒単位で決め直し、警官が近い間は静かに持ち場で待つようにした。
+      // 警察に紛れたスパイ（本性：泥棒）: 誰も見ていない隙に牢屋を解錠し、お宝も運ぶ。
       const jailed = this.agents.filter((o) => o.team === 'thief' && o.state === 'jailed');
       const copNear = this.nearest(
         a,
@@ -2223,28 +2470,72 @@ export class Game {
         this.cfg.spyClearRange,
       );
       a.ai.spyHold = Math.max(0, (a.ai.spyHold || 0) - dt);
-      if (a.ai.spyHold <= 0) {
-        const canUnlock = jailed.length > 0 && a.unlockCd <= 0;
-        if (canUnlock && !copNear.agent) {
-          a.ai.spyGoal = 'unlock';
-          a.ai.spyHold = 7 + this.rng() * 3;
-        } else {
+      // お宝を運んでいる間は、警官から離れてゲートへ（見られたら0.6秒で発覚）
+      if (a.carrying != null) {
+        const threat = this.nearest(
+          a,
+          (o) => o.role === ROLE.COP && o.state === 'free' && !o.exposed,
+          6.5,
+        );
+        target = threat.agent ? this.fleePoint(a, threat.agent) : this.map.gate;
+      } else {
+        // ゲート前で立ち止まらない（ゲート付近に居続けると怪しまれる）
+        if (a.ai.spyGoal === 'steal' && dist(a, this.map.gate) < 9) {
           a.ai.spyGoal = 'cover';
-          a.ai.spyHold = this.cfg.spyHoldMin + this.rng() * 3;
+          a.ai.spyHold = 4 + this.rng() * 3;
           a.ai.spyCover = this.coverPoint(a);
         }
-      }
-      if (a.ai.spyGoal === 'unlock' && copNear.agent && copNear.dist < this.cfg.spyAbortRange) {
-        a.ai.spyGoal = 'cover';
-        a.ai.spyHold = this.cfg.spyHoldMin + this.rng() * 2;
-        a.ai.spyCover = this.coverPoint(a);
-      }
-      if (a.ai.spyGoal === 'unlock' && jailed.length) {
-        target = this.map.jailDoor;
-        if (dist(a, this.map.jailDoor) < this.cfg.actionRange - 0.4 && !copNear.agent) act = true;
-      } else {
-        // 怪しまれないよう、警官から一番遠い持ち場へ歩いていく（ダッシュはしない）
-        target = a.ai.spyCover || this.patrolPoint(a);
+        if (a.ai.spyHold <= 0) {
+          const canUnlock = jailed.length > 0 && a.unlockCd <= 0;
+          const vault = this.treasures.filter((t) => t.state === 'vault');
+          // お宝を盗むのは「あと1個で泥棒の勝ち」の土壇場だけ。
+          // （毎回盗んで運ぶと、警察の姿のスパイがいる試合は泥棒が勝ちすぎる）
+          const lastStretch = this.securedCount >= this.cfg.treasureRequired - 1;
+          if (canUnlock && !copNear.agent) {
+            a.ai.spyGoal = 'unlock';
+            a.ai.spyHold = 7 + this.rng() * 3;
+          } else if (lastStretch && vault.length && !copNear.agent && this.rng() < 0.7) {
+            // 警官がいない隙に、いちばん近いお宝を盗みにいく
+            let best = vault[0];
+            let bd = Infinity;
+            for (const t of vault) {
+              const d = Math.hypot(t.x - a.x, t.z - a.z);
+              if (d < bd) {
+                bd = d;
+                best = t;
+              }
+            }
+            a.ai.spyGoal = 'steal';
+            a.ai.spyLoot = best.id;
+            a.ai.spyHold = 7 + this.rng() * 3;
+          } else {
+            a.ai.spyGoal = 'cover';
+            a.ai.spyHold = this.cfg.spyHoldMin + this.rng() * 3;
+            a.ai.spyCover = this.coverPoint(a);
+          }
+        }
+        if (a.ai.spyGoal === 'unlock' && copNear.agent && copNear.dist < this.cfg.spyAbortRange) {
+          a.ai.spyGoal = 'cover';
+          a.ai.spyHold = this.cfg.spyHoldMin + this.rng() * 2;
+          a.ai.spyCover = this.coverPoint(a);
+        }
+        if (a.ai.spyGoal === 'unlock' && jailed.length) {
+          target = this.map.jailDoor;
+          if (dist(a, this.map.jailDoor) < this.cfg.actionRange - 0.4 && !copNear.agent) act = true;
+        } else if (a.ai.spyGoal === 'steal') {
+          const loot = this.treasures.find((t) => t.id === a.ai.spyLoot && t.state === 'vault');
+          if (loot && !copNear.agent) {
+            target = loot;
+          } else {
+            a.ai.spyGoal = 'cover';
+            a.ai.spyHold = 4 + this.rng() * 3;
+            a.ai.spyCover = this.coverPoint(a);
+            target = a.ai.spyCover || this.patrolPoint(a);
+          }
+        } else {
+          // 怪しまれないよう、警官から一番遠い持ち場へ歩いていく（ダッシュはしない）
+          target = a.ai.spyCover || this.patrolPoint(a);
+        }
       }
     } else if (a.role === ROLE.THIEF) {
       // 隠れている間は警察が離れるまで待つ
@@ -2378,15 +2669,12 @@ export class Game {
         }
       }
     } else if (a.role === ROLE.THIEF_SPY) {
-      // 潜入捜査官: 運ばれたお宝をゲートから戻すのが仕事（Build 4）
-      // Build 5: 戻しのクールタイムが5秒になり、AI が毎回戻すと泥棒が絶対に勝てなくなった
-      // （6試合連続で警察勝利・搬出2個→5秒化の検証結果）。だから AI は
-      // 「あと1個で泥棒の勝ち」の土壇場だけ戻しに行き、それ以外は泥棒に紛れて動く。
-      // プレイヤーが操作する時の5秒ルールはそのまま。
+      // 泥棒に紛れたスパイ（本性：警察）。
+      // Build 10: ゲートに運ばれたお宝を「元の台座」へ戻す。
+      //   ① ゲートで拾う → ② 光る台座（home）へ運ぶ → ③ 置いて戻す
+      // 戻している最中を本物の泥棒に 5.5m で 0.6秒見られると発覚する。
       const thieves = this.agents.filter((o) => o !== a && o.role === ROLE.THIEF && o.state === 'free');
       const copNear = this.nearest(a, (o) => o.looks === 'cop' && o.state === 'free', 6);
-      // Build 7: 逃げ始めたら fleeHold 秒は、相手が 6m の外へ出ても逃げ続ける。
-      // （6m の境目で「逃げる↔仲間についていく」が毎フレーム入れ替わり、その場で震えていた）
       const spyFlee = a.ai.fleeT > 0;
       const threatAgent = this.pickThreat(a, copNear, spyFlee);
       if (threatAgent) {
@@ -2397,34 +2685,55 @@ export class Game {
       const threat =
         threatAgent ||
         (a.ai.fleeT > 0 && a.ai.fleeX != null ? { x: a.ai.fleeX, z: a.ai.fleeZ } : null);
-      const lastStretch = this.securedCount >= this.cfg.treasureRequired - 1;
-      if (this.securedCount > 0 && lastStretch) {
-        target = this.map.gate;
-        // 泥棒に見られていない時だけ作業する（見られたら15秒拘束→寝返り）
-        const watched = this.nearest(
-          a,
-          (o) => o.state === 'free' && !o.hidden && o.team !== a.team,
-          this.cfg.exposeRange + 1.5,
-        ).agent;
-        if (!watched && a.ai.returnCd <= 0 && dist(a, this.map.gate) < this.cfg.returnRange - 0.5) {
-          act = true;
-        }
-      } else if (thieves.length) {
-        // Build 7: 追いかける仲間を毎フレーム入れ替えない（同距離の2人の間で振れないように）
-        const prev = a.ai.leaderId >= 0 ? thieves.find((o) => o.id === a.ai.leaderId) : null;
-        const near = thieves.reduce((m, o) => (dist(a, o) < dist(a, m) ? o : m), thieves[0]);
-        const leader = prev && dist(a, prev) <= dist(a, near) * 1.6 ? prev : near;
-        a.ai.leaderId = leader.id;
-        // Build 7: 仲間にぴったり重なる位置を目指すと、追い越しては戻るを繰り返す（境目で震える）。
-        // 2.6m まで寄ったら止まり、4m 以上離れたらまた追う（遊び幅を持たせる）。
-        const leadDist = dist(a, leader);
-        a.ai.following =
-          leadDist > 4.0 ? true : leadDist < 2.6 ? false : !!a.ai.following;
-        target = a.ai.following ? { x: leader.x, z: leader.z } : { x: a.x, z: a.z };
+
+      if (a.carrying != null) {
+        // 戻し中は台座へ直行（警官は自分を捕まえられないので恐れない）
+        const t = this.treasures[a.carrying];
+        target = t ? t.home : this.map.gate;
+        act = !!t && Math.hypot(a.x - t.home.x, a.z - t.home.z) <= this.cfg.returnHomeRange;
       } else {
-        target = this.patrolPoint(a);
+        const secured = this.securedTreasures();
+        const lastStretch = this.securedCount >= this.cfg.treasureRequired - 1;
+        if (secured.length && lastStretch && a.ai.returnCd <= 0) {
+          // いちばん近い「ゲートのお宝」へ。本物の泥棒に見られていない時だけ拾う
+          let best = secured[0];
+          let bd = Infinity;
+          for (const t of secured) {
+            const d = Math.hypot(t.x - a.x, t.z - a.z);
+            if (d < bd) {
+              bd = d;
+              best = t;
+            }
+          }
+          target = { x: best.x, z: best.z };
+          const watched = this.nearest(
+            a,
+            (o) => o.state === 'free' && !o.hidden && o.role === ROLE.THIEF,
+            this.cfg.exposeRange + 1.5,
+          ).agent;
+          act = !watched && bd <= this.cfg.lootPickRange;
+        } else if (thieves.length) {
+          // 泥棒に紛れて動く。たまにホイッスルで警官に位置を知らせる（警官らしい仕事）。
+          if (
+            a.whistleCd <= 0 &&
+            a.spyWhistleT <= 0 &&
+            this.rng() < dt * 0.05 &&
+            this.nearest(a, (o) => o.state === 'free' && o.role === ROLE.THIEF, 8).agent
+          ) {
+            this.whistle(a);
+          }
+          const prev = a.ai.leaderId >= 0 ? thieves.find((o) => o.id === a.ai.leaderId) : null;
+          const near = thieves.reduce((m, o) => (dist(a, o) < dist(a, m) ? o : m), thieves[0]);
+          const leader = prev && dist(a, prev) <= dist(a, near) * 1.6 ? prev : near;
+          a.ai.leaderId = leader.id;
+          const leadDist = dist(a, leader);
+          a.ai.following = leadDist > 4.0 ? true : leadDist < 2.6 ? false : !!a.ai.following;
+          target = a.ai.following ? { x: leader.x, z: leader.z } : { x: a.x, z: a.z };
+        } else {
+          target = this.patrolPoint(a);
+        }
       }
-      if (threat) {
+      if (threat && a.carrying == null) {
         // 警官から逃げるフリ（泥棒らしく見せる）
         const b = this.bushAt(a, 8);
         if (b >= 0 && a.ai.hideCd <= 0) {
@@ -2564,13 +2873,14 @@ export class Game {
   checkWin() {
     if (this.phase !== 'playing') return;
     if (this.securedCount >= this.cfg.treasureRequired) {
-      this.finish('thieves', 'お宝をすべて搬出した');
+      const how = this.cfg.treasureRequired >= this.treasures.length ? 'お宝をすべて搬出した' : 'お宝の過半数を搬出した';
+      this.finish('thieves', how);
       return;
     }
     // Build 3 の約束：発覚して拘束中のスパイがいる間は、まだ勝敗を決めない
     // （拘束が明けると見た目どおりの陣営で戻ってくる）。
     const detained = this.agents.some((a) => a.team === 'thief' && a.state === 'detained');
-    // Build 6: 本物の泥棒（寝返り後の元FBIを含む）は全員牢屋。
+    // Build 6: 本物の泥棒（寝返り後の元潜入捜査官を含む）は全員牢屋。
     // 自由なのが「正体を隠したままのスパイ」だけなら警察の勝ちで試合を終える。
     if (!detained && this.freeCatchableThieves().length === 0) {
       const spyOnly = this.agents.some((a) => a.team === 'thief' && a.state === 'free' && a.isSpy);
@@ -2581,10 +2891,13 @@ export class Game {
       return;
     }
     if (this.time <= 0) {
+      // Build 10: 時間切れの時点でお宝の過半数を守っていれば警察の勝ち
       const left = this.securedCount;
       this.finish(
         'cops',
-        left > 0 ? `時間切れ・お宝${left}/${this.cfg.treasureRequired}を守りきった` : '時間切れ・お宝をすべて守りきった',
+        left > 0
+          ? `時間切れ・お宝${left}/${this.cfg.treasureRequired}を守りきった`
+          : '時間切れ・お宝をすべて守りきった',
       );
     }
   }

@@ -441,26 +441,55 @@ test('スパイ発覚後の拘束は 10秒（15秒の表記が残っていない
 });
 
 // ---- 6. お宝を戻すクールタイムは 5秒 --------------------------------------
-test('お宝を戻したら5秒後に次の1個を戻せる（36秒→5秒）', () => {
+test('お宝を戻したら5秒後に次の1個を戻せる（36秒→5秒・Build 10 の拾う／戻す）', () => {
   assert.equal(CFG.returnCooldown, 5);
   const g = new Game({ seed: 65, players: 8, playerRole: 'thief', playerSpy: 'always', spyMode: 'thieves' });
   const spy = g.player;
   assert.equal(spy.role, ROLE.THIEF_SPY);
-  for (const t of g.agents) if (t !== spy) t.state = 'detained'; // 他の動きを止めて観察する
-  g.treasures[0].state = 'secured';
-  g.treasures[1].state = 'secured';
-  g.treasures[2].state = 'secured';
+  // 他のキャラは拘束して動かさない（発覚せず、試合も終わらない）
+  for (const a of g.agents) {
+    if (a === spy) continue;
+    a.state = 'detained';
+    a.detainLeft = 999;
+    a.path = null;
+  }
+  for (const t of g.treasures.slice(0, 3)) {
+    t.state = 'secured';
+    t.x = MAP.gate.x;
+    t.z = MAP.gate.z + 1;
+  }
   spy.x = MAP.gate.x;
-  spy.z = MAP.gate.z + 2;
+  spy.z = MAP.gate.z + 1;
   g.setPlayerMove(0, 0);
   g.setAction(true);
-  g.stepSeconds(1.7);
+  g.setAction(false);
+  const first = g.treasures[spy.carrying];
+  assert.ok(first, 'ゲートのお宝を拾えない');
+  spy.x = first.home.x;
+  spy.z = first.home.z;
+  g.setAction(true);
+  g.setAction(false);
   assert.equal(g.securedCount, 2, '1つ戻せていない');
   assert.ok(spy.ai.returnCd > 4, '5秒のクールタイムが入っていない');
-  g.stepSeconds(2.0);
-  assert.equal(g.securedCount, 2, 'クールタイム中に戻してしまう');
-  g.stepSeconds(5.0);
-  assert.equal(g.securedCount, 1, '5秒たっても次の1個を戻せない');
+  // クールタイム中は拾えない
+  spy.x = MAP.gate.x;
+  spy.z = MAP.gate.z + 1;
+  g.setAction(true);
+  g.setAction(false);
+  assert.equal(spy.carrying, null, 'クールタイム中に拾ってしまう');
+  // 5秒たてば次の1個を戻せる
+  g.stepSeconds(5.2);
+  spy.x = MAP.gate.x;
+  spy.z = MAP.gate.z + 1;
+  g.setAction(true);
+  g.setAction(false);
+  const second = g.treasures[spy.carrying];
+  assert.ok(second, '5秒たっても次の1個を拾えない');
+  spy.x = second.home.x;
+  spy.z = second.home.z;
+  g.setAction(true);
+  g.setAction(false);
+  assert.equal(g.securedCount, 1);
   // 画面のボタンに残り秒数を出す
   assert.match(read('www/src/main.js'), /p\.ai\.returnCd > 0/);
 });

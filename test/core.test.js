@@ -164,7 +164,7 @@ test('お宝候補・隠れ場所・木・開始位置が建物や道路の上�
 });
 
 // ---- お宝・勝利条件 -------------------------------------------------------
-test('お宝を拾って脱出ゲートへ運ぶと得点、5つすべてで泥棒陣営の勝利', () => {
+test('お宝を拾って脱出ゲートへ運ぶと得点、過半数（3/5）で泥棒陣営の勝利（Build 10）', () => {
   const g = makeGame({ playerRole: 'thief', playerSpy: 'never' });
   const player = g.player;
   park(g, [player]);
@@ -182,9 +182,12 @@ test('お宝を拾って脱出ゲートへ運ぶと得点、5つすべてで泥�
   assert.equal(g.securedCount, 1);
   assert.equal(tr.state, 'secured');
   assert.equal(player.carrying, null);
+  // ゲートに積まれたお宝はゲート前に置かれる（泥棒スパイが拾える位置）
+  assert.ok(Math.hypot(tr.x - MAP.gate.x, tr.z - MAP.gate.z) < 8);
 
-  // 残りをまとめて搬出
-  for (let i = 1; i < CFG.treasureRequired; i++) {
+  // 過半数（5個中3個）まで運べば泥棒の勝ち
+  assert.equal(g.cfg.treasureRequired, 3);
+  for (let i = 1; i < g.cfg.treasureRequired; i++) {
     const t = g.treasures[i];
     t.state = 'carried';
     t.carrier = player.id;
@@ -193,9 +196,10 @@ test('お宝を拾って脱出ゲートへ運ぶと得点、5つすべてで泥�
     player.z = MAP.gate.z;
     g.step(1 / 60);
   }
-  assert.equal(g.securedCount, CFG.treasureRequired);
+  assert.equal(g.securedCount, g.cfg.treasureRequired);
   assert.equal(g.phase, 'ended');
   assert.equal(g.winner, 'thieves');
+  assert.match(g.reason, /過半数/);
 });
 
 test('お宝を運んでいると移動速度が落ちる（Build 4 で 6.8 → 6.2 に再調整）', () => {
@@ -221,19 +225,27 @@ test('お宝を運んでいると移動速度が落ちる（Build 4 で 6.8 → 
   assert.ok(normal - carrying > 0.5, '運搬中ははっきり遅い');
 });
 
-test('時間切れで1つでも守れていれば警察陣営の勝利', () => {
+test('時間切れでお宝の過半数を守れていれば警察陣営の勝利（Build 10）', () => {
   const g = makeGame({ playerRole: 'cop', playerSpy: 'never' });
-  for (let i = 0; i < 4; i++) g.treasures[i].state = 'secured';
+  // 2/5 しか運ばれていない → 時間切れで警察の勝ち
+  g.treasures[0].state = 'secured';
+  g.treasures[1].state = 'secured';
   g.time = 0.05;
   g.step(0.1);
   assert.equal(g.winner, 'cops');
-  assert.match(g.reason, /4\/5/);
+  assert.match(g.reason, /2\/3/);
 
   const g2 = makeGame({ playerRole: 'cop', playerSpy: 'never' });
   g2.time = 0.05;
   g2.step(0.1);
   assert.equal(g2.winner, 'cops');
   assert.match(g2.reason, /すべて守りきった/);
+
+  // 過半数（3/5）が運ばれた時点で泥棒の勝ちになっている
+  const g3 = makeGame({ playerRole: 'cop', playerSpy: 'never' });
+  for (let i = 0; i < 3; i++) g3.treasures[i].state = 'secured';
+  g3.checkWin();
+  assert.equal(g3.winner, 'thieves');
 });
 
 test('泥棒全員が牢屋に入ると警察陣営の勝利', () => {
@@ -406,7 +418,7 @@ test('解錠中を他の警官に近くで見られると正体発覚し、解�
   spy.z = MAP.jailDoor.z;
   g.setPlayerMove(0, 0);
   g.setAction(true);
-  g.stepSeconds(0.5);
+  g.stepSeconds(0.8);
   assert.equal(spy.exposed, true);
   assert.equal(g.stats.exposures, 1);
   assert.equal(spy.state, 'detained', '発覚したら警察署の牢屋へ');
@@ -418,35 +430,54 @@ test('解錠中を他の警官に近くで見られると正体発覚し、解�
 });
 
 // ---- 泥棒側スパイ（潜入捜査官）のお宝戻し -------------------------------
-test('潜入捜査官は脱出ゲート前の長押しで、運ばれたお宝を街へ戻せる', () => {
+test('泥棒スパイはゲートのお宝を拾い、元の台座に戻せる（元の位置以外には置けない・Build 10）', () => {
   const g = makeGame({ playerRole: 'thief', playerSpy: 'always' });
   const spy = g.player;
   assert.equal(spy.role, ROLE.THIEF_SPY);
   const swiped = g.treasures[0];
+  // 脱出ゲートに運ばれた状態（ゲート前に積まれる）
   swiped.state = 'secured';
+  swiped.x = MAP.gate.x;
+  swiped.z = MAP.gate.z + 1;
   assert.equal(g.securedCount, 1);
   park(g, [spy]);
-  g.cfg.exposeRange = 7.5;
 
+  // ① ゲートで拾う
   spy.x = MAP.gate.x;
-  spy.z = MAP.gate.z + 2;
+  spy.z = MAP.gate.z + 1;
   g.setPlayerMove(0, 0);
   g.setAction(true);
-  g.stepSeconds(1.0);
-  assert.equal(g.securedCount, 1, '1.0秒ではまだ');
-  g.stepSeconds(0.7);
-  assert.equal(g.securedCount, 0, '隠し戻された');
+  g.setAction(false);
+  assert.equal(spy.carrying, swiped.id, 'ゲートのお宝を拾えない');
+  assert.equal(swiped.state, 'returning');
+  assert.equal(g.securedCount, 0);
+
+  // ② 元の台座以外では置けない（ボタンを押しても戻らない）
+  spy.x = MAP.gate.x + 12;
+  spy.z = MAP.gate.z - 12;
+  g.setAction(true);
+  g.setAction(false);
+  assert.equal(swiped.state, 'returning', '元の位置以外に置けてしまう');
+
+  // ③ 光る台座（元の位置）で戻せる
+  spy.x = swiped.home.x;
+  spy.z = swiped.home.z;
+  g.setAction(true);
+  g.setAction(false);
   assert.equal(swiped.state, 'vault');
+  assert.equal(swiped.x, swiped.home.x);
+  assert.equal(swiped.z, swiped.home.z);
   assert.equal(g.stats.returns, 1);
   assert.equal(spy.exposed, false, '泥棒に見られていなければバレない');
-  // 元の場所（ゲート）ではなく街の候補スポットへ
-  assert.ok(Math.hypot(swiped.x - MAP.gate.x, swiped.z - MAP.gate.z) > 20);
 });
 
-test('お宝の隠し戻し中を他の泥棒に見られると正体発覚し、10秒後に泥棒になる（Build 3/5）', () => {
+test('お宝を戻している最中を本物の泥棒に 5.5m で 0.6秒見られると発覚し、10秒後に泥棒になる（Build 10）', () => {
   const g = makeGame({ playerRole: 'thief', playerSpy: 'always' });
   const spy = g.player;
-  g.treasures[0].state = 'secured';
+  const swept = g.treasures[0];
+  swept.state = 'secured';
+  swept.x = MAP.gate.x;
+  swept.z = MAP.gate.z + 1;
   const witness = take(g, (a) => a.role === ROLE.THIEF);
   park(g, [spy, witness]);
   witness.x = MAP.gate.x + 3;
@@ -456,10 +487,25 @@ test('お宝の隠し戻し中を他の泥棒に見られると正体発覚し�
   assert.equal(g.arrest(witness, spy), false);
 
   spy.x = MAP.gate.x;
-  spy.z = MAP.gate.z + 2;
+  spy.z = MAP.gate.z + 1;
   g.setPlayerMove(0, 0);
   g.setAction(true);
-  g.stepSeconds(0.5);
+  g.setAction(false);
+  assert.ok(spy.carrying != null);
+  // 5.5m 以内で 0.6秒以上見られ続けると発覚（0.4秒ではまだ）
+  const pin = () => {
+    witness.x = MAP.gate.x + 3;
+    witness.z = MAP.gate.z + 1;
+  };
+  for (let i = 0; i < 24; i++) {
+    pin();
+    g.step(1 / 60);
+  }
+  assert.equal(spy.exposed, false, '0.4秒で即バレしている');
+  for (let i = 0; i < 30 && !spy.exposed; i++) {
+    pin();
+    g.step(1 / 60);
+  }
   assert.equal(spy.exposed, true);
   assert.equal(g.stats.exposures, 1);
   assert.equal(spy.state, 'detained', '発覚したら牢屋で拘束');
@@ -483,24 +529,28 @@ test('潜入捜査官はお宝を運べない（盗むのは本物の泥棒の�
   assert.equal(spy.carrying, null);
 });
 
-// ---- 旧アクション（位置ピン）は Build 4 で廃止 -----------------------------
-test('旧「位置ピン」アクションは廃止され、ピンもイベントも出ない', () => {
+// ---- Build 10: 泥棒スパイのホイッスル通報（旧・位置ピンアクションの置き換え）----
+test('泥棒スパイはホイッスルで泥棒の位置を警官に知らせられる（その直後は怪しまれる）', () => {
   const g = makeGame({ playerRole: 'thief', playerSpy: 'always' });
   const spy = g.player;
   for (const a of g.agents) if (a.team === 'thief' && a !== spy) { a.x = 73; a.z = 73; }
   const thieves = g.agents.filter((a) => a.role === ROLE.THIEF).slice(0, 2);
   thieves[0].x = spy.x + 2;
   thieves[0].z = spy.z;
-  thieves[1].x = spy.x;
-  thieves[1].z = spy.z + 3;
-  assert.equal(g.whistle(spy), false);
-  assert.equal(g.pings.length, 0);
-  assert.equal(g.stats.whistles, 0);
-  // ボタンを押しても何も起きない（お宝戻しはゲート前の長押しのみ）
+  assert.equal(g.whistle(spy), true);
+  assert.equal(g.pings.length, 1);
+  assert.equal(g.pings[0].type, 'whistle');
+  assert.equal(g.stats.whistles, 1);
+  assert.ok(spy.spyWhistleT > 0, '通報直後に「怪しい」状態になっていない');
+  assert.equal(g.spyActOf(spy), 'whistle');
+  // ボタンを押しても通報になる（拾う／戻すの対象がなければ）
+  spy.whistleCd = 0;
+  spy.x = thieves[0].x - 2;
+  spy.z = thieves[0].z;
   g.setAction(true);
   g.setAction(false);
-  assert.equal(g.pings.length, 0);
-  assert.equal(g.events.some((e) => e.type === 'whistle'), false);
+  assert.equal(g.stats.whistles, 2);
+  assert.equal(g.events.some((e) => e.type === 'whistle'), true);
 });
 
 // ---- 経路探索 -------------------------------------------------------------
@@ -559,7 +609,8 @@ test('CPU の通し対戦が決着し、確保・搬出・救出・解錠・隠�
   let securedTotal = 0;
   let hides = 0;
   let returns = 0;
-  for (const seed of [1, 2, 3, 4, 5, 6]) {
+  // Build 10: 過半数ルールでは泥棒が決着を取りやすいので、12シードで両方の勝ちを確認する
+  for (const seed of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]) {
     const g = new Game({ seed, autoplay: true });
     g.stepSeconds(CFG.duration, 1 / 30);
     assert.equal(g.phase, 'ended', `seed ${seed} が決着しない`);
@@ -570,13 +621,13 @@ test('CPU の通し対戦が決着し、確保・搬出・救出・解錠・隠�
     hides += g.stats.hides;
     returns += g.stats.returns;
     // 勝敗と状況が矛盾しない
-    if (g.winner === 'thieves') assert.equal(g.securedCount, CFG.treasureRequired);
-    else assert.ok(g.securedCount < CFG.treasureRequired);
+    if (g.winner === 'thieves') assert.equal(g.securedCount, g.cfg.treasureRequired);
+    else assert.ok(g.securedCount < g.cfg.treasureRequired);
   }
-  assert.ok(copsWin + thievesWin === 6);
+  assert.ok(copsWin + thievesWin === 12);
   assert.ok(securedTotal > 10, `搬出が少なすぎる (${securedTotal})`);
   assert.ok(hides > 0, 'CPU が茂みに隠れる');
-  // 両方の決着があり得る（バランス確認）
+  // 両方の決着があり得る（バランス確認。過半数ルールなので泥棒寄り）
   assert.ok(copsWin > 0 && thievesWin > 0, `cops ${copsWin} / thieves ${thievesWin}`);
   assert.ok(returns >= 0);
 });

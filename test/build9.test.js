@@ -21,14 +21,15 @@ function block(css, selector) {
   return css.slice(start, end);
 }
 
-test('Build 9：pbxproj のビルド番号が2箇所とも9で、index.html が Build 9', () => {
+test('Build 9 以降：pbxproj のビルド番号が2箇所とも9以上で、index.html が最新ビルド', () => {
   const pbx = read('ios/App/App.xcodeproj/project.pbxproj');
   const versions = [...pbx.matchAll(/CURRENT_PROJECT_VERSION = (\d+);/g)].map((m) => Number(m[1]));
   assert.equal(versions.length, 2, 'ビルド番号の指定が2箇所でない');
-  assert.deepEqual(versions, [9, 9]);
+  assert.ok(versions.every((v) => v >= 9), 'ビルド番号が Build 9 より小さい');
+  assert.equal(new Set(versions).size, 1, '2箇所のビルド番号が揃っていない');
   assert.match(pbx, /MARKETING_VERSION = 1\.0\.0;/);
   const html = read('www/index.html');
-  assert.ok(html.includes('1.0.0 · Build 9'), 'index.html のビルド表記が Build 9 でない');
+  assert.match(html, /1\.0\.0 · Build (9|1\d)/, 'index.html のビルド表記が古い');
 });
 
 test('オープニング：大きなパトカーが赤青ランプで画面の中央を横切る', () => {

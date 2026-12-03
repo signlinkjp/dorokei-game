@@ -279,6 +279,59 @@ html, body {
   background: radial-gradient(circle at 38% 30%, #b9f5c6, #58c877 58%, #2a8f4a);
   color: #ffffff;
 }
+/* Build 10: 近接コンテキストボタン（何もできない時は引っ込む） */
+.action-btn {
+  transition: opacity 0.16s ease, transform 0.16s ease, filter 0.16s ease;
+}
+.action-btn.idle {
+  opacity: 0;
+  pointer-events: none;
+  transform: scale(0.72);
+}
+.action-btn.dim {
+  opacity: 0.68;
+  filter: saturate(0.7);
+  font-size: 12px;
+}
+.action-btn.primary {
+  box-shadow: 0 0 0 7px rgba(255, 255, 255, 0.22), 0 12px 26px rgba(180, 100, 10, 0.42),
+    inset 0 -4px 0 rgba(0, 0, 0, 0.14);
+}
+
+/* Build 10: スパイ発覚・寝返りの全体バナー */
+.spy-banner {
+  position: absolute;
+  left: 50%;
+  top: calc(env(safe-area-inset-top) + 104px);
+  transform: translateX(-50%);
+  max-width: min(70vw, 460px);
+  padding: 10px 20px;
+  border-radius: 16px;
+  border: 2.5px solid #ffffff;
+  font-size: 13.5px;
+  font-weight: 900;
+  letter-spacing: 0.02em;
+  text-align: center;
+  color: #ffffff;
+  background: linear-gradient(90deg, #7a3ed0, #b044e0);
+  box-shadow: 0 12px 30px rgba(80, 20, 140, 0.42);
+  pointer-events: none;
+  animation: bannerIn 0.28s ease-out;
+  z-index: 4;
+}
+.spy-banner.betray {
+  background: linear-gradient(90deg, #d33a2c, #ff7a2f);
+  box-shadow: 0 12px 30px rgba(160, 40, 20, 0.42);
+}
+.spy-banner.hidden { display: none; }
+@keyframes bannerIn {
+  from { opacity: 0; transform: translate(-50%, -10px) scale(0.94); }
+  to { opacity: 1; transform: translate(-50%, 0) scale(1); }
+}
+
+/* 3Dビューはドラッグでカメラ（ブラウザで掴むカーソル） */
+#scene { touch-action: none; cursor: grab; }
+#scene:active { cursor: grabbing; }
 
 .hint {
   position: absolute; bottom: max(8px, env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%);
@@ -602,9 +655,10 @@ html, body {
   .hud-btn { min-width: 46px; font-size: 11px; }
   .hud-btn.menu { min-width: 40px; font-size: 15px; }
   .hud-stack { max-width: min(44vw, 240px); gap: 5px; }
-  .radar { padding: 4px; }
+  /* Build 10: 縦持ちではレーダーを上段ボタンの下へ（左上のHUDと重ならない） */
+  .radar { top: calc(max(10px, env(safe-area-inset-top)) + 54px); padding: 4px; }
   /* Build 7: レーダーを 118 → 160px に拡大（左のHUDとは重ならない幅に調整） */
-  #minimap { width: 160px !important; height: 160px !important; }
+  #minimap { width: 152px !important; height: 152px !important; }
   .role-card { padding: 6px 9px 7px; }
   .role-tag { font-size: 10.5px; padding: 2px 8px; }
   .role-mission { font-size: 12px; }

@@ -66,6 +66,9 @@
       <div class="gauge-bar"><i id="hideFill"></i></div>
     </div>
 
+    <!-- Build 10: スパイ発覚・寝返りの全体バナー -->
+    <div id="spyBanner" class="spy-banner hidden"></div>
+
     <div class="controls">
       <div id="stick" class="stick">
         <div id="stickKnob" class="knob"></div>
@@ -78,7 +81,7 @@
       <i class="touch-anchor"></i><i id="touchKnob" class="touch-knob"></i>
     </div>
 
-    <div class="hint" data-i18n="hint.controls">ドラッグで移動 ／ 右下ボタンでアクション ／ 長押しで解錠・救出・もどす</div>
+    <div class="hint" data-i18n="hint.controls">左スティックで移動 ／ 右ドラッグでカメラ ／ 右下ボタンでアクション</div>
   </div>
 
   <!-- ===== プレイ中のメニュー（MENU） ===== -->
@@ -118,7 +121,7 @@
       <h1 class="logo"><span class="logo-out">DOROKEI</span><span class="logo-in">DOROKEI</span></h1>
       <div class="logo-sub" data-i18n="title.sub">ドロケー × 人狼</div>
       <p class="catch" data-i18n-html="title.catch">
-        警官から逃げて、お宝を5つ盗み出せ。<br />
+        警官から逃げて、お宝の過半数を盗み出せ。<br />
         でも ── 仲間の中に、スパイがいる。
       </p>
 
@@ -176,16 +179,16 @@
       </div>
 
       <div class="rules">
-        <div class="rule"><b class="c-cop">警察</b><span data-i18n="rule.cop">泥棒を全員確保、または時間切れでお宝を1つでも守れば勝ち。</span></div>
-        <div class="rule"><b class="c-thief">泥棒</b><span id="ruleThief" data-i18n="rule.thief">お宝5つを全部ゲートへ運べば勝ち。運搬中は足が遅くなる。</span></div>
+        <div class="rule"><b class="c-cop">警察</b><span data-i18n="rule.cop">泥棒を全員確保、または時間切れでお宝の過半数を守れば勝ち。</span></div>
+        <div class="rule"><b class="c-thief">泥棒</b><span id="ruleThief" data-i18n="rule.thief">お宝の過半数をゲートへ運べば勝ち。</span></div>
         <div class="rule"><b class="c-hide">隠れる</b><span data-i18n="rule.hide">茂みで最大5秒隠れられる（出たあと3秒は隠れ直せない）。</span></div>
         <div class="rule"><b class="c-search">捜索</b><span data-i18n="rule.search">警察は茂みの近くで「🔍 捜索」、隠れている泥棒を炙り出す。</span></div>
-        <div class="rule"><b class="c-spy">スパイ</b><span data-i18n="rule.spy">人狼警察は解錠、潜入捜査官はゲートのお宝を戻す。作業を見られると10秒拘束→寝返り。</span></div>
+        <div class="rule"><b class="c-spy">スパイ</b><span data-i18n="rule.spy">スパイは怪しい行動を本物の相手に5.5m以内で0.6秒見られると発覚→10秒拘束→寝返り。</span></div>
       </div>
 
       <div class="title-links">
         <button id="privacyBtn" class="link-btn" type="button" data-i18n="btn.privacy">プライバシーポリシー</button>
-        <span class="version">1.0.0 · Build 9</span>
+        <span class="version">1.0.0 · Build 10</span>
       </div>
     </div>
   </div>
@@ -229,6 +232,7 @@
         </div>
         <ul class="howto-list">
           <li><b data-i18n="howto.move">移動</b><span data-i18n="howto.moveDesc"></span></li>
+          <li><b data-i18n="howto.camera">カメラ</b><span data-i18n="howto.cameraDesc"></span></li>
           <li><b data-i18n="howto.action">アクション</b><span data-i18n="howto.actionDesc"></span></li>
           <li><b data-i18n="howto.hide">隠れる</b><span data-i18n="howto.hideDesc"></span></li>
           <li><b data-i18n="howto.search">捜索</b><span data-i18n="howto.searchDesc"></span></li>
@@ -236,6 +240,7 @@
           <li><b data-i18n="howto.goalCop">警察の勝ち</b><span data-i18n="howto.goalCopDesc"></span></li>
           <li><b data-i18n="howto.goalThief">泥棒の勝ち</b><span data-i18n="howto.goalThiefDesc"></span></li>
           <li><b data-i18n="howto.spy">スパイ</b><span data-i18n="howto.spyDesc"></span></li>
+          <li><b data-i18n="howto.spyAct">スパイがバレる条件</b><span data-i18n="howto.spyActDesc"></span></li>
           <li><b data-i18n="howto.betray">寝返り</b><span data-i18n="howto.betrayDesc"></span></li>
           <li><b data-i18n="howto.time">制限時間</b><span data-i18n="howto.timeDesc"></span></li>
         </ul>
@@ -251,6 +256,14 @@
             <button class="seg-btn" data-duration="420" type="button" data-i18n="time.7">7分</button>
           </div>
         </div>
+        <div class="set-row">
+          <span class="set-label" data-i18n="settings.treasureRule">お宝の勝ち条件</span>
+          <div class="seg" id="rulePick">
+            <button class="seg-btn active" data-rule="majority" type="button" data-i18n="settings.ruleStandard">標準（過半数）</button>
+            <button class="seg-btn" data-rule="all" type="button" data-i18n="settings.ruleHard">ハード（全確保）</button>
+          </div>
+        </div>
+        <p class="set-note set-note-compact" data-i18n="settings.ruleNote">標準は3個中2個・4個中3個・5個中3個で泥棒の勝ち。ハードは全部運ぶまで勝てません。</p>
         <div class="set-row">
           <span class="set-label" data-i18n="settings.control">操作方法</span>
           <div class="seg" id="controlPick">

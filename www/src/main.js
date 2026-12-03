@@ -1,8 +1,8 @@
-// DOROKEI — UI / ゲームループ（Build 3）
+// DOROKEI — UI / ゲームループ（Build 10）
 // 音（Web Audio）・言語・ステージ選択・設定／あそびかた／プライバシーのモーダル、
-// 茂みの残り秒数ゲージ、警察の「🔍 捜索」、自分の役とミッションの常時表示、
-// プレイ中の MENU（タイトルへ戻る）、牢屋・拘束中のスティック俯瞰カメラをまとめて面倒みる。
-import { Game, ROLE, MAP, CFG, splitTeams, treasureCountFor, spyNameKey, spyDescKey } from './core.js';
+// スタッド街と三人称オービットカメラ、近接コンテキストボタン、
+// 過半数ルールと行動目撃型スパイの発覚バナー、牢屋・拘束中の俯瞰カメラをまとめて面倒みる。
+import { Game, ROLE, MAP, CFG, splitTeams, treasureCountFor, treasureRequiredFor, spyNameKey, spyDescKey } from './core.js';
 import { World } from './render.js';
 import { Minimap } from './minimap.js';
 import { AudioEngine, pickSfx } from './audio.js';
@@ -124,6 +124,8 @@ const ui = {
   pauseSettings: $('pauseSettings'),
   pauseRoleTag: $('pauseRoleTag'),
   pauseRoleMission: $('pauseRoleMission'),
+  banner: $('spyBanner'),
+  rulePick: $('rulePick'),
 };
 
 // ---- Build 9: 起動時のオープニング ---------------------------------------
@@ -192,6 +194,8 @@ const DEFAULTS = {
   spyHint: true,
   // Build 8: 操作方法（'stick' = 固定スティック / 'touch' = 画面タッチ）
   controlMode: 'stick',
+  // Build 10: 泥棒の勝ち条件（'majority' = 過半数 / 'all' = 全部）
+  treasureRule: 'majority',
 };
 
 function loadSettings() {
@@ -209,6 +213,7 @@ if (!CFG.durations.includes(Number(settings.duration))) settings.duration = DEFA
 if (!isStagePlayable(settings.stage)) settings.stage = DEFAULT_STAGE;
 if (!LANGS.some((l) => l.id === settings.lang)) settings.lang = DEFAULT_LANG;
 if (!CFG.playerOptions.includes(Number(settings.players))) settings.players = DEFAULTS.players;
+if (settings.treasureRule !== 'all') settings.treasureRule = 'majority';
 
 function saveSettings() {
   try {
@@ -271,7 +276,7 @@ let frozen = false; // ?chars=1 のキャラ撮影用に時計を止める
 // 画面中央を塞がないよう、案内は左端の note-rail に金色の帯で出す（3.5秒で消える）。
 function showTreasureNotice(e) {
   if (!ui.treasureNotice || !game) return;
-  const spots = MAP.treasureSpots;
+  const spots = game.map.treasureSpots;
   const moved = (e.moves || [])[0];
   const spot = moved ? spots[moved.to] : null;
   const name = spot ? (lang() === 'ja' ? spot.name : spot.nameEn || spot.name) : '';
@@ -292,6 +297,20 @@ function tickTreasureNotice(dt) {
   if (treasureNoticeT <= 0) return;
   treasureNoticeT = Math.max(0, treasureNoticeT - dt);
   if (treasureNoticeT === 0) ui.treasureNotice?.classList.add('hidden');
+}
+
+// ---- Build 10: スパイ発覚・寝返りの全体バナー -------------------------
+let bannerT = 0;
+function showBanner(text, kind = 'expose') {
+  if (!ui.banner) return;
+  ui.banner.textContent = text;
+  ui.banner.className = `spy-banner ${kind}`;
+  bannerT = 3.4;
+}
+function tickBanner(dt) {
+  if (bannerT <= 0) return;
+  bannerT = Math.max(0, bannerT - dt);
+  if (bannerT === 0) ui.banner?.classList.add('hidden');
 }
 
 const showcase = new Game({ seed: 12, autoplay: true });
@@ -463,9 +482,12 @@ function renderSizeNote() {
   syncSeg('sizePick', 'size', n);
   // お宝の数に合わせて、ルール説明とあそびかたの表示も合わせる
   const rule = $('ruleThief');
-  if (rule) rule.textContent = t('rule.thief', lang()).replace('{n}', String(loot));
+  if (rule) rule.textContent = t('rule.thief', lang());
   const goal = $('lootGoal');
-  if (goal) goal.textContent = `×${loot}`;
+  if (goal) {
+    const need = treasureRequiredFor(loot, settings.treasureRule === 'all' ? 'all' : 'majority');
+    goal.textContent = `${need}/${loot}`;
+  }
 }
 
 function setLang(id) {
@@ -791,6 +813,7 @@ function startGame(opts = {}) {
     spyMode: opts.spyMode ?? settings.spyMode,
     playerSpy: opts.playerSpy ?? settings.playerSpy,
     stage: stageId,
+    treasureRule: settings.treasureRule === 'all' ? 'all' : 'majority',
     cfg: { duration: opts.duration ?? Number(settings.duration) ?? CFG.duration },
     autoplay: opts.autoplay ?? false,
   });
@@ -800,6 +823,8 @@ function startGame(opts = {}) {
   // Build 7: 前の試合のお宝移動の案内を残さない
   treasureNoticeT = 0;
   ui.treasureNotice?.classList.add('hidden');
+  bannerT = 0;
+  ui.banner?.classList.add('hidden');
   frozen = false;
 
   const p = game.player;
@@ -814,7 +839,7 @@ function startGame(opts = {}) {
   minimap.setStage(game.map);
   world.setGame(game);
   world.setView(opts.view || 'follow');
-  world.snapCamera();
+  world.resetMatchCamera(game.player);
 
   if (opts.warp) game.stepSeconds(opts.warp);
 
@@ -1003,6 +1028,42 @@ ui.stick.addEventListener('pointermove', (e) => {
 ui.stick.addEventListener('pointerup', stickReset);
 ui.stick.addEventListener('pointercancel', stickReset);
 
+// ---- Build 10: 右ドラッグで三人称カメラを回す --------------------------
+// スティック操作では画面のどこをドラッグしてもカメラ、
+// 画面タッチ操作では右側40%だけがカメラ（左・中央は移動）。
+let camPointer = null;
+let camLast = { x: 0, y: 0 };
+window.addEventListener(
+  'pointerdown',
+  (e) => {
+    if (mode !== 'playing' || paused) return;
+    if (isControlTarget(e.target)) return;
+    if (settings.controlMode === 'touch') {
+      if (touchPointer !== null) return;
+      if (e.clientX < window.innerWidth * 0.6) return;
+    }
+    camPointer = e.pointerId;
+    camLast = { x: e.clientX, y: e.clientY };
+  },
+  { passive: true },
+);
+window.addEventListener(
+  'pointermove',
+  (e) => {
+    if (e.pointerId !== camPointer) return;
+    const dx = e.clientX - camLast.x;
+    const dy = e.clientY - camLast.y;
+    camLast = { x: e.clientX, y: e.clientY };
+    world.orbit(dx, dy);
+  },
+  { passive: true },
+);
+const camRelease = (e) => {
+  if (e.pointerId === camPointer) camPointer = null;
+};
+window.addEventListener('pointerup', camRelease, { passive: true });
+window.addEventListener('pointercancel', camRelease, { passive: true });
+
 // ---- Build 8: 操作方法（画面タッチ／固定スティック） ----------------------
 // 「画面タッチ」では、ゲーム画面の好きな場所を押して、その場所を基準に
 // ドラッグした方向へ移動する。押した場所には浮動スティックが出る。
@@ -1064,6 +1125,8 @@ document.addEventListener(
     if (settings.controlMode !== 'touch') return;
     if (mode !== 'playing' || paused) return;
     if (isControlTarget(e.target)) return;
+    // Build 10: 画面の右側40%はカメラ回転に譲る（左・中央が移動ドラッグ）
+    if (e.clientX > window.innerWidth * 0.6) return;
     audio.unlock();
     touchPointer = e.pointerId;
     touchAnchor = { x: e.clientX, y: e.clientY };
@@ -1110,6 +1173,18 @@ if (ui.controlPick) {
     setControlMode(btn.dataset.control);
   });
 }
+// Build 10: お宝の勝ち条件（標準＝過半数 / ハード＝全部）
+if (ui.rulePick) {
+  ui.rulePick.addEventListener('click', (e) => {
+    const btn = e.target.closest('.seg-btn');
+    if (!btn) return;
+    settings.treasureRule = btn.dataset.rule === 'all' ? 'all' : 'majority';
+    saveSettings();
+    syncSeg('rulePick', 'rule', settings.treasureRule);
+    renderSizeNote();
+    audio.play('tap');
+  });
+}
 if (ui.pauseControl) {
   ui.pauseControl.addEventListener('click', () => {
     setControlMode(settings.controlMode === 'touch' ? 'stick' : 'touch');
@@ -1132,62 +1207,84 @@ ui.actionBtn.addEventListener('pointercancel', release);
 
 // ---- HUD ------------------------------------------------------------------
 function actionLabel(p) {
-  const nearDoor = Math.hypot(p.x - MAP.jailDoor.x, p.z - MAP.jailDoor.z) < game.cfg.actionRange;
-  const nearGate = Math.hypot(p.x - MAP.gate.x, p.z - MAP.gate.z) < game.cfg.returnRange;
+  const map = game.map;
+  const nearDoor = Math.hypot(p.x - map.jailDoor.x, p.z - map.jailDoor.z) < game.cfg.actionRange;
   const jailedCount = game.jailedTeammates(p).length;
+  const L = (k, vars) => {
+    let s = t(k, lang());
+    if (vars) for (const [a, b] of Object.entries(vars)) s = s.split(`{${a}}`).join(b);
+    return s;
+  };
   if (p.state === 'detained') {
-    return { text: `${Math.max(0, Math.ceil(p.detainLeft))}s`, cls: 'cooldown' };
+    return { text: L('act.detained', { n: Math.max(0, Math.ceil(p.detainLeft)) }), cls: 'cooldown', primary: false };
   }
-  if (p.state === 'jailed') return { text: t('hud.jail', lang()), cls: '' };
-  if (p.role === ROLE.COP) {
-    if (game.canSearch(p)) return { text: t('search.ready', lang()), cls: 'search' };
-    return nearDoor ? { text: 'つかまえる', cls: 'cop' } : { text: 'ダッシュ', cls: 'cop' };
-  }
-  if (p.role === ROLE.COP_SPY) {
-    return nearDoor && jailedCount > 0
-      ? { text: '解錠\n長押し', cls: 'spy' }
-      : { text: 'ダッシュ', cls: 'spy' };
-  }
+  if (p.state === 'jailed') return { text: L('act.jail'), cls: 'dim', primary: false };
+  // ---- Build 10: 泥棒の姿のスパイ（拾う／戻す／通報の1ボタン）----
   if (p.role === ROLE.THIEF_SPY) {
-    // Build 4: 旧アクションは廃止。ゲートに運ばれたお宝を戻すのが仕事。
-    // Build 5: 戻したあと5秒はクールタイム（残り秒数をボタンに出す）
-    if (nearGate && game.securedCount > 0) {
-      return p.ai.returnCd > 0
-        ? { text: `${Math.ceil(p.ai.returnCd)}s`, cls: 'cooldown' }
-        : { text: 'お宝を戻す\n長押し', cls: 'spy' };
+    if (p.carrying != null) {
+      const tr = game.treasures[p.carrying];
+      const atHome = tr && Math.hypot(p.x - tr.home.x, p.z - tr.home.z) <= game.cfg.returnHomeRange;
+      return atHome
+        ? { text: L('act.putBack'), cls: 'spy', primary: true }
+        : { text: L('act.toPedestal'), cls: 'spy dim', primary: false };
     }
-    if (game.securedCount > 0) return { text: 'お宝を戻しに', cls: 'spy' };
-    return { text: '待機', cls: 'spy' };
+    const loot = game.nearestSecured(p);
+    if (loot) {
+      if (p.ai.returnCd > 0) return { text: `${Math.ceil(p.ai.returnCd)}s`, cls: 'cooldown', primary: false };
+      return { text: L('act.pickup'), cls: 'spy', primary: true };
+    }
+    return {
+      text: p.whistleCd > 0 ? `${L('act.whistle')} ${Math.ceil(p.whistleCd)}s` : L('act.whistle'),
+      cls: 'spy dim',
+      primary: !!p.spyWhistleT,
+    };
   }
-  if (p.carrying != null) return { text: 'にげろ', cls: '' };
-  // Build 4: 牢屋の仲間に触れれば、その場でタッチ救出できる
-  // Build 5: 助けられた直後は5秒間、次の仲間を助けられない
+  // ---- 警察の姿のスパイ（解錠・運搬）----
+  if (p.role === ROLE.COP_SPY) {
+    if (nearDoor && jailedCount > 0) return { text: L('act.unlock'), cls: 'spy', primary: true };
+    if (p.carrying != null) return { text: L('act.run'), cls: '', primary: true };
+    return { text: L('act.dash'), cls: 'spy dim', primary: false };
+  }
+  if (p.role === ROLE.COP) {
+    if (game.canSearch(p)) return { text: L('act.search'), cls: 'search', primary: true };
+    if (nearDoor) return { text: L('act.catch'), cls: 'cop', primary: true };
+    return { text: L('act.dash'), cls: 'cop dim', primary: false };
+  }
+  // ---- 本物の泥棒 ----
+  if (p.carrying != null) return { text: L('act.run'), cls: '', primary: true };
   if (game.nearJailedMate(p)) {
     return p.touchCd > 0
-      ? { text: `${Math.ceil(p.touchCd)}s`, cls: 'cooldown' }
-      : { text: 'タッチ救出!', cls: 'hidden-mode' };
+      ? { text: `${Math.ceil(p.touchCd)}s`, cls: 'cooldown', primary: false }
+      : { text: L('act.touchRescue'), cls: 'hidden-mode', primary: true };
   }
   if (nearDoor && jailedCount > 0) {
-    // Build 5: 助けられた側は、逃走から5秒たつまで次の仲間を助けられない
-    if (p.touchCd > 0) return { text: `${Math.ceil(p.touchCd)}s`, cls: 'cooldown' };
-    return { text: '救出\n長押し', cls: '' };
+    return p.touchCd > 0
+      ? { text: `${Math.ceil(p.touchCd)}s`, cls: 'cooldown', primary: false }
+      : { text: L('act.rescue'), cls: '', primary: true };
   }
-  if (p.hidden) return { text: '出る', cls: 'hidden-mode' };
+  if (p.hidden) return { text: L('act.unhide'), cls: 'hidden-mode', primary: true };
   if (game.bushAt(p) >= 0) {
     return p.hideCd > 0
-      ? { text: `${t('hide.wait', lang())} ${Math.ceil(p.hideCd)}s`, cls: 'cooldown' }
-      : { text: 'かくれる', cls: 'hidden-mode' };
+      ? { text: `${t('hide.wait', lang())} ${Math.ceil(p.hideCd)}s`, cls: 'cooldown', primary: false }
+      : { text: L('act.hide'), cls: 'hidden-mode', primary: true };
   }
-  return { text: 'ひろう', cls: '' };
+  return null; // 何もできない時はボタンを出さない（近接時のみコンテキスト表示）
 }
 
 function setActionBtn(p) {
-  const { text, cls } = actionLabel(p);
+  const label = actionLabel(p);
+  if (!label) {
+    ui.actionBtn.classList.add('idle');
+    ui.actionBtn.dataset.label = '';
+    return;
+  }
+  ui.actionBtn.classList.remove('idle');
+  const { text, cls, primary } = label;
   if (ui.actionBtn.dataset.label !== text) {
     ui.actionBtn.textContent = text;
     ui.actionBtn.dataset.label = text;
   }
-  const wanted = `action-btn${cls ? ` ${cls}` : ''}`;
+  const wanted = `action-btn${cls ? ` ${cls}` : ''}${primary ? ' primary' : ''}`;
   if (ui.actionBtn.className.replace(' pressed', '') !== wanted) {
     ui.actionBtn.className = wanted;
   }
@@ -1236,13 +1333,9 @@ function updateHud(dt) {
         ? lang() === 'ja'
           ? '解錠中…'
           : 'Unlocking…'
-        : p.role === ROLE.THIEF_SPY
-          ? lang() === 'ja'
-            ? 'お宝を戻し中…'
-            : 'Returning loot…'
-          : lang() === 'ja'
-            ? '救出中…'
-            : 'Rescuing…';
+        : lang() === 'ja'
+          ? '救出中…'
+          : 'Rescuing…';
   } else {
     ui.gauge.classList.add('hidden');
   }
@@ -1303,12 +1396,29 @@ function updateHud(dt) {
           refreshRoleCard(true);
         }
       }
+      // Build 10: スパイ発覚・寝返りは全体バナーで知らせる
+      if (e.type === 'expose' || e.type === 'betray') {
+        const who = game.agents.find((a) => a.id === e.by);
+        if (e.type === 'expose') {
+          showBanner(
+            t('banner.expose', lang()).replace('{name}', who?.name ?? ''),
+            'expose',
+          );
+        } else {
+          const teamName = e.to === 'cop' ? t('team.cop', lang()) : t('team.thief', lang());
+          showBanner(
+            t('banner.betray', lang()).replace('{name}', who?.name ?? '').replace('{team}', teamName),
+            'betray',
+          );
+        }
+      }
     }
     while (ui.eventFeed.children.length > 4) ui.eventFeed.firstElementChild.remove();
   }
   eventTimer += dt;
   if (eventTimer > 0.6) eventTimer = 0;
   tickTreasureNotice(dt);
+  tickBanner(dt);
 
   if (game.phase === 'ended' && mode === 'playing') endGame();
 }
@@ -1336,6 +1446,9 @@ function frame(now) {
   } else if (game) {
     if (mode === 'playing' && !frozen && !paused) {
       const k = keyboardMove();
+      // Build 10: Q / E でもカメラを回せる
+      if (keys.has('KeyQ')) world.orbit(dt * 180, 0);
+      if (keys.has('KeyE')) world.orbit(dt * -180, 0);
       if (cameraOnlyMode()) {
         // 牢屋・拘束中：スティック／画面タッチ／矢印キーで俯瞰カメラをパンする
         const sx = stickVec.x + touchVec.x + k.x;
@@ -1482,6 +1595,7 @@ syncSeg('sizePick', 'size', settings.players);
 syncSeg('spyPick', 'spy', settings.spyMode);
 syncSeg('selfSpyPick', 'self', settings.playerSpy);
 syncSeg('timePick', 'duration', settings.duration);
+if (ui.rulePick) syncSeg('rulePick', 'rule', settings.treasureRule);
 syncSoundActive();
 applySpyHint();
 applyControlMode();

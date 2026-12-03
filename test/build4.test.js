@@ -17,6 +17,7 @@ import {
   JAIL_SLOTS,
   splitTeams,
   treasureCountFor,
+  treasureRequiredFor,
 } from '../www/src/core.js';
 import { STRINGS, t } from '../www/src/i18n.js';
 
@@ -38,6 +39,15 @@ function park(g, keep = []) {
   }
 }
 
+function freezeOthers(g, keep = []) {
+  for (const a of g.agents) {
+    if (keep.includes(a)) continue;
+    a.state = 'detained';
+    a.detainLeft = 999;
+    a.path = null;
+  }
+}
+
 /** 手動で泥棒を牢屋へ入れる（arrestを介さずに収容順を制御したい時用） */
 function jail(g, agent, t = g.t) {
   const slot = g.freeJailSlot();
@@ -54,7 +64,7 @@ function jail(g, agent, t = g.t) {
 // ---- 参加人数 -------------------------------------------------------------
 test('参加人数 4〜10人から警察・泥棒の内訳を自動で決める（警察1以上・泥棒2以上）', () => {
   const table = {
-    4: [1, 3],
+    4: [2, 2],
     5: [2, 3],
     6: [2, 4],
     7: [3, 4],
@@ -70,7 +80,7 @@ test('参加人数 4〜10人から警察・泥棒の内訳を自動で決める�
     assert.ok(s.cops >= 1 && s.thieves >= 2, `${n}人でも警察1以上・泥棒2以上`);
   }
   // 範囲外は丸める
-  assert.deepEqual(splitTeams(2), { cops: 1, thieves: 3, total: 4 });
+  assert.deepEqual(splitTeams(2), { cops: 2, thieves: 2, total: 4 });
   assert.deepEqual(splitTeams(99), { cops: 4, thieves: 6, total: 10 });
   assert.equal(CFG.maxPlayers, 10);
   assert.deepEqual(CFG.playerOptions, [4, 5, 6, 7, 8, 9, 10]);
@@ -150,33 +160,49 @@ test('人数に合わせてお宝の数が変わる（4人=3個 / 6人=4個 / 8�
   for (const n of [4, 6, 8, 10]) {
     const g = new Game({ seed: 3, players: n });
     const want = treasureCountFor(n);
-    assert.equal(g.cfg.treasureRequired, want);
+    const need = treasureRequiredFor(want);
+    assert.equal(g.cfg.treasureRequired, need, `${n}人の必要数`);
     assert.equal(g.cfg.treasureCount, want);
     assert.equal(g.treasures.length, want);
-    assert.equal(g.counts().required, want);
+    assert.equal(g.counts().required, need);
   }
 });
 
-test('4人（お宝3個）は3個すべて運べば泥棒の勝ち、2個だと時間切れまで勝負がつかない', () => {
+test('泥棒の勝ち条件は「お宝の過半数」（3個中2・4個中3・5個中3）／ハードは全確保（Build 10）', () => {
+  assert.equal(treasureRequiredFor(3), 2);
+  assert.equal(treasureRequiredFor(4), 3);
+  assert.equal(treasureRequiredFor(5), 3);
+  assert.equal(treasureRequiredFor(3, 'all'), 3);
+  assert.equal(treasureRequiredFor(4, 'all'), 4);
+  assert.equal(treasureRequiredFor(5, 'all'), 5);
+  // 設定でハード（全確保）に切り替えられる
+  const hard = new Game({ seed: 3, players: 8, treasureRule: 'all' });
+  assert.equal(hard.cfg.treasureRule, 'all');
+  assert.equal(hard.cfg.treasureRequired, 5);
+});
+
+test('4人戦は警察2 vs 泥棒2・お宝3個・2個運搬で泥棒の勝ち（Build 10）', () => {
   const g = new Game({ seed: 8, players: 4 });
-  assert.equal(g.cfg.treasureRequired, 3);
+  assert.deepEqual(g.split, { cops: 2, thieves: 2, total: 4 });
+  assert.equal(g.agents.filter((a) => a.looks === 'cop').length, 2);
+  assert.equal(g.agents.filter((a) => a.looks === 'thief').length, 2);
+  assert.equal(g.cfg.treasureRequired, 2);
   assert.equal(g.treasures.length, 3);
   g.treasures[0].state = 'secured';
-  g.treasures[1].state = 'secured';
   g.checkWin();
-  assert.equal(g.phase, 'playing', '2/3ではまだ勝負がつかない');
-  g.treasures[2].state = 'secured';
+  assert.equal(g.phase, 'playing', '1/3ではまだ勝負がつかない');
+  g.treasures[1].state = 'secured';
   g.checkWin();
   assert.equal(g.phase, 'ended');
   assert.equal(g.winner, 'thieves');
 
-  // 時間切れで1つでも守っていれば警察の勝ち
+  // 時間切れで1つだけ守った場合も警察の勝ち（過半数に届かない）
   const g2 = new Game({ seed: 9, players: 4 });
   g2.treasures[0].state = 'secured';
   g2.time = 0;
   g2.checkWin();
   assert.equal(g2.winner, 'cops');
-  assert.match(g2.reason, /1\/3/);
+  assert.match(g2.reason, /1\/2/);
 });
 
 // ---- 移動（壁・角で引っかからない） --------------------------------------
@@ -444,7 +470,7 @@ test('タッチ救出は連鎖しない（クールタイムで誤作動を防�
 });
 
 // ---- スパイの接近アラート -------------------------------------------------
-test('スパイ作業中、相手が13mまで来たら「⚠ 接近！」が出る（発覚の7.5mより手前）', () => {
+test('スパイ作業中、相手が13mまで来たら「⚠ 接近！」が出る（発覚の5.5mより手前）', () => {
   const g = new Game({ seed: 41, players: 8, playerRole: 'cop', playerSpy: 'always', spyMode: 'both' });
   const spy = g.player;
   assert.equal(spy.isSpy, true);
@@ -463,7 +489,7 @@ test('スパイ作業中、相手が13mまで来たら「⚠ 接近！」が出�
   assert.ok(near, '接近しているのに警告が出ない');
   assert.ok(near.dist > CFG.exposeRange && near.dist <= CFG.spyAlertRange);
   assert.equal(near.danger, false);
-  opp.x = 8.5;
+  opp.x = 6.5;
   assert.equal(g.spyAlert(spy).danger, true, '危険距離で強調されない');
   // スパイでない人には出ない
   assert.equal(g.spyAlert(opp), null);
@@ -603,7 +629,8 @@ test('タイトルで参加人数（4〜10人）を選べ、内訳とお宝数�
   assert.match(js, /lootGoal/);
   assert.ok(STRINGS['players.label'].ja && STRINGS['players.label'].en);
   assert.match(t('players.note', 'ja'), /\{cops\}/);
-  assert.match(t('rule.thief', 'ja'), /\{n\}/);
+  // Build 10: 泥棒の勝ち条件は「過半数」（お宝の数は文面に直接書いてある）
+  assert.match(t('rule.thief', 'ja'), /過半/);
   // 人数はゲームに渡る
   assert.match(js, /players: opts\.players \?\? Number\(settings\.players\)/);
 });
@@ -717,19 +744,19 @@ test('人狼警察の発覚は「牢屋の解錠作業」を見られた時だ�
   // 牢屋の前で解錠を始め、警官に見られると発覚
   spy.x = MAP.jailDoor.x;
   spy.z = MAP.jailDoor.z - 1;
-  cop.x = MAP.jailDoor.x + 3;
-  cop.z = MAP.jailDoor.z - 1;
+  cop.x = MAP.jailDoor.x + 2;
+  cop.z = MAP.jailDoor.z - 2;
   g.setAction(true);
-  g.stepSeconds(0.6);
+  for (let i = 0; i < 60 && !spy.exposed; i++) {
+    cop.x = MAP.jailDoor.x + 2;
+    cop.z = MAP.jailDoor.z - 2;
+    g.step(1 / 60);
+  }
   assert.equal(spy.exposed, true, '解錠を見られても発覚しない');
   assert.equal(spy.state, 'detained');
 });
 
-test('「密告」の表現と位置ピンは廃止され、「お宝を戻す」に統一されている', () => {
-  const g = new Game({ seed: 64, players: 8, playerRole: 'thief', playerSpy: 'always', spyMode: 'thieves' });
-  const spy = g.player;
-  assert.equal(g.whistle(spy), false);
-  assert.equal(g.pings.length, 0);
+test('「密告」の表現はなく、「お宝を戻す」に統一されている（Build 10）', () => {
   // UI 文言（ja/en）に「密告」が残っていない
   for (const lang of ['ja', 'en']) {
     for (const key of ['role.thiefSpy.desc', 'mission.thiefSpy', 'rule.spy', 'howto.spyDesc']) {
@@ -739,27 +766,44 @@ test('「密告」の表現と位置ピンは廃止され、「お宝を戻す�
   for (const file of ['www/src/main.js', 'www/src/core.js', 'www/index.html']) {
     assert.ok(!/密告/.test(read(file)), `${file} に密告が残っている`);
   }
-  // ボタンは「お宝を戻す」
+  // ボタンは「戻す」（act.putBack）
   const mainJs = read('www/src/main.js');
-  assert.match(mainJs, /お宝を戻す/);
-  assert.match(mainJs, /お宝を戻しに/);
+  assert.match(mainJs, /act\.putBack/);
 });
 
 test('お宝を戻した直後はクールタイムがあり、連発で封殺しない', () => {
   const g = new Game({ seed: 65, players: 8, playerRole: 'thief', playerSpy: 'always', spyMode: 'thieves' });
   const spy = g.player;
   assert.ok(g.cfg.returnCooldown >= 5, 'クールタイムが短すぎる');
-  g.treasures[0].state = 'secured';
-  g.treasures[1].state = 'secured';
+  const a = g.treasures[0];
+  const b = g.treasures[1];
+  for (const t of [a, b]) {
+    t.state = 'secured';
+    t.x = MAP.gate.x;
+    t.z = MAP.gate.z + 1;
+  }
   park(g, [spy]);
+  freezeOthers(g, [spy]);
   spy.x = MAP.gate.x;
-  spy.z = MAP.gate.z + 2;
+  spy.z = MAP.gate.z + 1;
   g.setPlayerMove(0, 0);
   g.setAction(true);
-  g.stepSeconds(1.7);
-  assert.equal(g.securedCount, 1, '1つ戻せていない');
+  g.setAction(false);
+  assert.ok(spy.carrying != null, 'ゲートのお宝を拾えない');
+  const first = g.treasures[spy.carrying];
+  assert.equal(first.state, 'returning');
+  spy.x = first.home.x;
+  spy.z = first.home.z;
+  g.setAction(true);
+  g.setAction(false);
+  assert.equal(first.state, 'vault', '台座に戻せていない');
+  assert.equal(g.securedCount, 1);
   assert.ok(spy.ai.returnCd > 0, 'クールタイムが入っていない');
-  // まだ戻せるお宝があっても、クールタイム中は作業に入らない
-  g.stepSeconds(2.0);
-  assert.equal(g.securedCount, 1, 'クールタイム中に連続で戻してしまう');
+  // クールタイム中は、まだ戻せるお宝があっても拾えない
+  spy.x = MAP.gate.x;
+  spy.z = MAP.gate.z + 1;
+  g.setAction(true);
+  g.setAction(false);
+  assert.equal(spy.carrying, null, 'クールタイム中に連続で戻してしまう');
+  assert.equal(g.securedCount, 1);
 });

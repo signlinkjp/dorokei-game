@@ -141,6 +141,10 @@ await page.click('#selfSpyPick .seg-btn[data-self="never"]');
 await page.click('#spyPick .seg-btn[data-spy="none"]');
 await page.click('#startBtn');
 await page.waitForTimeout(900);
+// ヘッドレスは rAF が絞られるので、HUD のタイマーが追いつくまで待つ
+await page
+  .waitForFunction(() => /^3:00|2:5\d/.test(document.getElementById('timerValue').textContent), { timeout: 6000 })
+  .catch(() => {});
 
 out.p0 = await page.evaluate(() => {
   const g = window.__dorokei.game;
@@ -162,7 +166,10 @@ check(/^3:00|2:5\d/.test(out.p0.timer), `タイマー表示がおかしい (${ou
 
 // ---- キーボード移動 -------------------------------------------------------
 await page.keyboard.down('ArrowUp');
-await page.waitForTimeout(800);
+// ヘッドレスは rAF が絞られることがあるので、実際に動くまで待つ（最大6秒）
+await page
+  .waitForFunction((z0) => window.__dorokei.game.player.z < z0 - 0.3, out.p0.z, { timeout: 6000 })
+  .catch(() => {});
 await page.keyboard.up('ArrowUp');
 out.p1 = await page.evaluate(() => {
   const p = window.__dorokei.game.player;
@@ -277,7 +284,9 @@ await page.evaluate(() => {
   thief.hideLeft = 5;
   freeze(true); // AIに動かされないよう時計を止める
 });
-await page.waitForTimeout(250);
+await page
+  .waitForFunction(() => /search/.test(document.getElementById('actionBtn').className), { timeout: 6000 })
+  .catch(() => {});
 out.search0 = await page.evaluate(() => ({
   searchable: window.__dorokei.game.canSearch(window.__dorokei.game.player),
   label: document.getElementById('actionBtn').textContent,
@@ -631,7 +640,7 @@ out.size10 = await page.evaluate(() => ({
 check(out.size10.buttons.length === 7, '人数の選択肢が7段階でない');
 check(out.size10.active === '10' && Number(out.size10.saved) === 10, '10人の選択が保存されない');
 check(/10人/.test(out.size10.note) && /警察4/.test(out.size10.note) && /泥棒6/.test(out.size10.note), `人数の内訳表示が違う (${out.size10.note})`);
-check(/お宝5個/.test(out.size10.note) && out.size10.goal === '×5', 'お宝数の表示が合わない');
+check(/お宝5個/.test(out.size10.note) && out.size10.goal === '3/5', 'お宝数の表示が合わない');
 
 await page.click('#sizePick .seg-btn[data-size="4"]');
 await page.waitForTimeout(200);
@@ -640,8 +649,8 @@ out.size4 = await page.evaluate(() => ({
   rule: document.getElementById('ruleThief').textContent,
   goal: document.getElementById('lootGoal').textContent,
 }));
-check(/お宝3個/.test(out.size4.note) && out.size4.goal === '×3', '4人でお宝3個にならない');
-check(/お宝3つ/.test(out.size4.rule), `ルール説明が人数に追従しない (${out.size4.rule})`);
+check(/お宝3個/.test(out.size4.note) && out.size4.goal === '2/3', '4人でお宝3個にならない');
+check(/過半/.test(out.size4.rule), `ルール説明が新しい勝ち条件になっていない (${out.size4.rule})`);
 
 // 10人で実際に始めて、HUD・識別タグ・牢屋まで破綻しない
 await page.evaluate(() => {
@@ -679,9 +688,13 @@ out.occlusion = await page.evaluate(() => {
   // 美術館（62,-16）のすぐ南に立ち、カメラは美術館の向こう（北）になる
   p.state = 'free';
   p.x = 62;
-  p.z = -24.6;
+  p.z = -8.6;
   p.carrying = null;
   world.setView('follow');
+  // カメラを美術館の南側（キャラの後ろ）に置き、建物越しにキャラを見る
+  world.camYaw = Math.PI;
+  world.camPitch = 0.32;
+  world.manualAt = performance.now();
   world.snapCamera();
   for (let i = 0; i < 40; i++) world.update(game, 1 / 60);
   const museum = world.buildings.find((b) => Math.abs(b.x - 62) < 1 && Math.abs(b.z + 16) < 1);
@@ -749,12 +762,15 @@ check(out.rescue.afterRescue.mateState === 'free', 'タッチで救出できな�
 check(out.rescue.afterRescue.immune > 2 && out.rescue.afterRescue.boost > 0, '救出後の無敵＋加速がない');
 check(out.rescue.alert && out.rescue.alert.dist < 13, '接近アラートが出ない');
 
-await page.waitForTimeout(200);
-const alertDom = await page.evaluate(() => {
+const alertDom = await page.evaluate(async () => {
   const g = window.__dorokei.game;
   const spy = g.player;
   g.step(1 / 60);
   const el = document.getElementById('spyAlert');
+  for (let i = 0; i < 50; i++) {
+    if (!el.classList.contains('hidden')) break;
+    await new Promise((r) => setTimeout(r, 100));
+  }
   return { hidden: el.classList.contains('hidden'), text: el.textContent };
 });
 check(!alertDom.hidden && /接近/.test(alertDom.text), `⚠ 接近！の表示が出ない (${alertDom.text})`);
@@ -976,7 +992,12 @@ out.build7 = await page.evaluate(async () => {
   window.__dorokei.startGame({ playerRole: 'cop', playerSpy: 'never', spyMode: 'none', autoplay: true, seed: 8, duration: 600 });
   const g = window.__dorokei.game;
   g.stepSeconds(30.2); // 30秒ぶんを早送り（お宝の移動と案内）
-  await wait(320); // HUD の更新を待つ
+  // rAF が絞られる環境でも HUD が追いつくよう、案内が出るまで待つ
+  for (let i = 0; i < 60; i++) {
+    if (!document.getElementById('treasureNotice').classList.contains('hidden')) break;
+    await wait(80);
+  }
+  window.__dorokei.world.update(g, 1 / 60);
   const notice = document.getElementById('treasureNotice');
   const canvas = document.getElementById('minimap').getBoundingClientRect();
   const groups = [...window.__dorokei.world.chars.values()];

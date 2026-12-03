@@ -74,6 +74,54 @@ function makeLabel(text, color = '#ffffff', bg = 'rgba(10,16,30,0.78)', px = 62)
   return new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
 }
 
+/**
+ * スタッド床（トイブロックの凸）テクスチャ。
+ * 2.5m に1個の凸を描き、ブロックの継ぎ目と影を付けて「Roblox の床」らしくする。
+ */
+const STUD_TEX = new Map();
+function studTexture(colorHex, repeatX = 40, repeatY = 40, studLight = 0.08, studDark = 0.1) {
+  const key = `${colorHex}|${repeatX}|${repeatY}|${studLight}|${studDark}`;
+  if (STUD_TEX.has(key)) return STUD_TEX.get(key);
+  const base = new THREE.Color(colorHex);
+  const stud = base.clone().lerp(new THREE.Color(0xffffff), studLight);
+  const shade = base.clone().lerp(new THREE.Color(0x000000), studDark);
+  const S = 128;
+  const c = document.createElement('canvas');
+  c.width = c.height = S;
+  const g = c.getContext('2d');
+  g.fillStyle = `#${base.getHexString()}`;
+  g.fillRect(0, 0, S, S);
+  // ブロックの継ぎ目
+  g.strokeStyle = 'rgba(0,0,0,0.10)';
+  g.lineWidth = 3;
+  g.strokeRect(0, 0, S, S);
+  // 凸（スタッド）
+  const cx = S / 2;
+  const cy = S / 2;
+  const r = S * 0.27;
+  g.fillStyle = `#${stud.getHexString()}`;
+  g.beginPath();
+  g.arc(cx, cy, r, 0, Math.PI * 2);
+  g.fill();
+  g.strokeStyle = `#${shade.getHexString()}`;
+  g.lineWidth = 4;
+  g.beginPath();
+  g.arc(cx, cy, r, 0, Math.PI * 2);
+  g.stroke();
+  g.fillStyle = 'rgba(255,255,255,0.30)';
+  g.beginPath();
+  g.arc(cx - r * 0.3, cy - r * 0.34, r * 0.42, 0, Math.PI * 2);
+  g.fill();
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(repeatX, repeatY);
+  tex.anisotropy = 4;
+  STUD_TEX.set(key, tex);
+  return tex;
+}
+
 /** 泥棒の黒×白ボーダー（横縞）テクスチャ */
 function stripeTexture() {
   const c = document.createElement('canvas');
@@ -501,6 +549,15 @@ export class World {
     this.camera.position.set(-20, 26, 60);
     this.view = 'follow';
     this.camTarget = new THREE.Vector3(0, 0, 0);
+    // ---- Build 10: 三人称オービットカメラ（ICE WOLF と同じ考え方）----
+    // camYaw は「キャラからカメラへの向き」。キャラの後ろ＝向き + PI。
+    this.camYaw = Math.PI;
+    this.camPitch = 0.4;
+    this.camDist = 9.6;
+    this.camDistWanted = 9.6;
+    this.wallPitch = 0.4;
+    this.manualAt = 0;
+    this.camMinDistance = 6.2; // 壁際でもこれ以上離す（視界が潰れない対策）
     this.t = 0;
     this.game = null;
 
@@ -532,6 +589,7 @@ export class World {
     this.buildPlatforms();
     this.buildStageDecor();
     this.buildCarryGuide();
+    this.buildPedestalNav();
 
     this.camLift = 0;
     this.occluded = 0;
@@ -570,7 +628,7 @@ export class World {
 
   /** 地形・飾り・明かりだけを片付ける（キャラとエフェクトは残す） */
   clearStage() {
-    const keep = new Set([this.characterRoot, this.treasureRoot, this.pingRoot, this.fxRoot]);
+    const keep = new Set([this.characterRoot, this.treasureRoot, this.pingRoot, this.fxRoot, this.pedestalNav]);
     for (const child of [...this.scene.children]) {
       if (keep.has(child)) continue;
       this.scene.remove(child);
@@ -650,7 +708,9 @@ export class World {
       this.scene.add(ocean);
       const island = new THREE.Mesh(
         new THREE.CylinderGeometry(73, 76, 0.8, 64),
-        new THREE.MeshLambertMaterial({ color: t.ground }),
+        new THREE.MeshLambertMaterial({
+          map: studTexture(`#${new THREE.Color(t.ground).getHexString()}`, 58, 58),
+        }),
       );
       island.position.y = -0.05;
       this.scene.add(island);
@@ -680,7 +740,10 @@ export class World {
     } else {
       const ground = new THREE.Mesh(
         new THREE.BoxGeometry(W, 0.6, D),
-        new THREE.MeshLambertMaterial({ color: t.ground }),
+        // Build 10: スタッド床（トイブロックの凸）。道路は平らなまま残す
+        new THREE.MeshLambertMaterial({
+          map: studTexture(`#${new THREE.Color(t.ground).getHexString()}`, W / 1.9, D / 1.9),
+        }),
       );
       ground.position.y = -0.3;
       this.scene.add(ground);
@@ -911,7 +974,16 @@ export class World {
       this.scene.add(box);
 
       const roofColor = new THREE.Color(ROOF_TINT[o.kind] ?? o.color).multiplyScalar(bodyMul);
-      const roofMat = new THREE.MeshLambertMaterial({ color: roofColor });
+      // Build 10: 屋根もスタッド付きのブロック（街全体がブロック玩具に見える）
+      const roofMat = new THREE.MeshLambertMaterial({
+        map: studTexture(
+          `#${roofColor.getHexString()}`,
+          Math.max(2, Math.round(o.w / 1.9)),
+          Math.max(2, Math.round(o.d / 1.9)),
+          0.1,
+          0.12,
+        ),
+      });
       const roof = new THREE.Mesh(new THREE.BoxGeometry(o.w + 0.8, 0.55, o.d + 0.8), roofMat);
       roof.position.set(o.x, o.h + 0.27, o.z);
       this.scene.add(roof);
@@ -1953,198 +2025,208 @@ export class World {
   }
 
   /**
-   * キャラクター（Build 2 の世界基準ルック）
-   *  警察 = 紺のポリスユニフォーム＋金バッジ＋つば付き制帽＋赤青のパトライト
-   *  泥棒 = 黒×白のボーダー＋目出しマスク＋赤いニット帽＋背中のお宝袋
-   * シルエット（制帽のつば／ニット帽の丸み＋袋）と色（紺／ボーダー＋赤）で
-   * 遠目でも一発で見分けられることを優先している。
+   * キャラクター（Build 10: ICE WOLF 水準の3頭身ブロックトイ）
+   *  警察 = 青い制服・制帽・金バッジ、泥棒 = 黒白ボーダー・ニット帽・目出しマスク。
+   *  スパイも「見た目どおり」の衣装で、外からは見分けられない（正体はHUDだけが知る）。
+   *  頭・胴・手足を大きめのブロックで組み、遠目でも「人形」として読める形にしている。
    */
   buildCharacter(a) {
     const isCop = looksLike(a.role) === 'cop';
     const g = new THREE.Group();
     const mat = (color, opts = {}) => new THREE.MeshLambertMaterial({ color, ...opts });
     const flat = (color) => new THREE.MeshBasicMaterial({ color });
+    /** 角を少し落としたブロック（トイブロックらしい柔らかさ） */
+    const block = (w, h, d, material, bevel = 0.05) => {
+      const geo = new THREE.BoxGeometry(w, h, d, 2, 2, 2);
+      const pos = geo.attributes.position;
+      const v = new THREE.Vector3();
+      const kx = 1 - bevel / Math.max(w, 0.001);
+      const ky = 1 - bevel / Math.max(h, 0.001);
+      const kz = 1 - bevel / Math.max(d, 0.001);
+      for (let i = 0; i < pos.count; i += 1) {
+        v.fromBufferAttribute(pos, i);
+        if (
+          Math.abs(v.x) > w / 2 - 1e-4 &&
+          Math.abs(v.y) > h / 2 - 1e-4 &&
+          Math.abs(v.z) > d / 2 - 1e-4
+        ) {
+          pos.setXYZ(i, v.x * kx, v.y * ky, v.z * kz);
+        }
+      }
+      geo.computeVertexNormals();
+      const mesh = new THREE.Mesh(geo, material);
+      mesh.castShadow = true;
+      return mesh;
+    };
     const parts = {};
 
     const skinMat = mat(COL.skin);
-    const shoeMat = mat(0x191b23);
+    const shoeMat = mat(0x14161f);
+    const stripeMat = new THREE.MeshLambertMaterial({ map: stripeTexture() });
+    const bodyMat = isCop ? mat(COL.copBody) : stripeMat;
+    const darkMat = mat(isCop ? COL.copDark : 0x1d2029);
 
-    // ---- 脚（股関節を軸に振る） ----
+    // ---- 脚（股関節を軸に振る）----
     for (const side of [-1, 1]) {
       const hip = new THREE.Group();
-      hip.position.set(side * 0.15, 0.66, 0);
-      const leg = new THREE.Mesh(
-        new THREE.BoxGeometry(0.22, 0.54, 0.24),
-        mat(isCop ? 0x16234a : 0x22252f),
-      );
+      hip.position.set(side * 0.17, 0.7, 0);
+      const leg = block(0.27, 0.54, 0.28, isCop ? mat(0x1d2f63) : mat(0x2b2f3d));
       leg.position.y = -0.27;
-      const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.12, 0.34), shoeMat);
-      shoe.position.set(0, -0.6, 0.05);
+      const shoe = block(0.32, 0.16, 0.42, shoeMat);
+      shoe.position.set(0, -0.58, 0.05);
       hip.add(leg, shoe);
       g.add(hip);
       parts[side < 0 ? 'legL' : 'legR'] = hip;
     }
 
-    // ---- 胴体 ----
-    const torsoMat = isCop
-      ? mat(COL.copBody)
-      : new THREE.MeshLambertMaterial({ map: stripeTexture() });
-    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.58, 0.36), torsoMat);
-    torso.position.y = 0.95;
-    g.add(torso);
+    // ---- 胴体（大きめのブロック）----
+    const torso = block(0.72, 0.64, 0.42, bodyMat, 0.06);
+    torso.position.y = 1.03;
+    const shoulder = block(0.8, 0.14, 0.46, darkMat, 0.05);
+    shoulder.position.y = 1.34;
+    const belt = block(0.74, 0.1, 0.44, mat(0x11131a), 0.02);
+    belt.position.y = 0.74;
+    g.add(torso, shoulder, belt);
 
-    // 首
-    const neck = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.1, 0.16), skinMat);
-    neck.position.y = 1.27;
-    g.add(neck);
-
-    // 頭
-    const head = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.4, 0.38), skinMat);
-    head.position.y = 1.47;
-    g.add(head);
-
-    // 目（警官・泥棒とも、正面から表情が分かるように）
+    // ---- 頭（大きめの立方体＋読める顔）----
+    const head = new THREE.Group();
+    head.position.y = 1.7;
+    const skull = block(0.64, 0.6, 0.6, skinMat, 0.07);
+    head.add(skull);
     for (const side of [-1, 1]) {
-      const eye = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.06, 0.02), flat(0xffffff));
-      eye.position.set(side * 0.09, 1.53, 0.195);
-      const pupil = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.045, 0.02), flat(0x14161d));
-      pupil.position.set(side * 0.09, 1.53, 0.21);
-      g.add(eye, pupil);
+      const ear = block(0.08, 0.16, 0.12, skinMat, 0.02);
+      ear.position.set(side * 0.35, 0, 0);
+      head.add(ear);
     }
-
-    // ---- 腕（肩を軸に振る） ----
+    // 顔（白目＋黒目＋眉＋口）。正面から表情が読めるようにする
+    const eyeWhite = flat(0xffffff);
+    const pupilMat = flat(0x14161d);
     for (const side of [-1, 1]) {
-      const shoulder = new THREE.Group();
-      shoulder.position.set(side * 0.36, 1.18, 0);
-      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.44, 0.16), torsoMat);
-      arm.position.y = -0.23;
-      const hand = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.13, 0.14), skinMat);
-      hand.position.y = -0.47;
-      shoulder.add(arm, hand);
-      g.add(shoulder);
-      parts[side < 0 ? 'armL' : 'armR'] = shoulder;
+      const white = block(0.16, 0.18, 0.03, eyeWhite, 0.01);
+      white.position.set(side * 0.14, 0.05, 0.305);
+      white.castShadow = false;
+      const pupil = block(0.08, 0.11, 0.03, pupilMat, 0.01);
+      pupil.position.set(side * 0.14, 0.04, 0.323);
+      pupil.castShadow = false;
+      const brow = block(0.17, 0.035, 0.03, mat(0x3a2a22), 0.005);
+      brow.position.set(side * 0.14, 0.19, 0.31);
+      brow.rotation.z = side * 0.05;
+      brow.castShadow = false;
+      head.add(white, pupil, brow);
     }
+    const nose = block(0.1, 0.1, 0.08, skinMat, 0.02);
+    nose.position.set(0, -0.08, 0.32);
+    nose.castShadow = false;
+    const mouth = block(0.14, 0.04, 0.03, mat(0x7d3a46), 0.005);
+    mouth.position.set(0, -0.2, 0.31);
+    mouth.castShadow = false;
+    head.add(nose, mouth);
 
     if (isCop) {
-      // 胸のシャツ（明るい青）＋反射帯
-      const shirt = new THREE.Mesh(
-        new THREE.BoxGeometry(0.3, 0.26, 0.03),
-        mat(0x7fb0f0, { emissive: 0x0b1f4a, emissiveIntensity: 0.3 }),
-      );
-      shirt.position.set(0, 1.09, 0.185);
-      const band = new THREE.Mesh(
-        new THREE.BoxGeometry(0.62, 0.05, 0.38),
-        flat(0xd8e8ff),
-      );
-      band.position.y = 1.18;
-      // ベルト＋金のバックル
-      const belt = new THREE.Mesh(new THREE.BoxGeometry(0.63, 0.1, 0.39), mat(0x141824));
-      belt.position.y = 0.73;
-      const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.09, 0.04), flat(COL.gold));
-      buckle.position.set(0, 0.73, 0.2);
-      // 肩章（金）
-      for (const side of [-1, 1]) {
-        const ep = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.05, 0.19), flat(COL.gold));
-        ep.position.set(side * 0.26, 1.265, 0);
-        g.add(ep);
-      }
-      // 胸の金バッジ
-      const badge = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, 0.02, 6), flat(COL.gold));
-      badge.rotation.x = Math.PI / 2;
-      badge.position.set(-0.14, 1.1, 0.2);
-      g.add(shirt, band, belt, buckle, badge);
+      // 制帽：クラウン＋天板＋金帯＋つば＋帽章
+      const cap = block(0.7, 0.22, 0.66, mat(COL.copDark), 0.05);
+      cap.position.y = 0.36;
+      const top = block(0.76, 0.08, 0.7, mat(COL.copDark), 0.03);
+      top.position.y = 0.5;
+      const band = block(0.72, 0.07, 0.68, flat(COL.gold), 0.01);
+      band.position.y = 0.27;
+      const visor = block(0.62, 0.07, 0.28, mat(0x0b1326), 0.02);
+      visor.position.set(0, 0.28, 0.38);
+      const badge = block(0.12, 0.12, 0.03, flat(COL.gold), 0.005);
+      badge.position.set(0, 0.37, 0.345);
+      badge.castShadow = false;
+      head.add(cap, top, band, visor, badge);
 
-      // 制帽：クラウン＋天板＋つば＋金帯＋帽章
-      const capCrown = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.25, 0.27, 0.17, 18),
-        mat(COL.copDark),
-      );
-      capCrown.position.y = 1.75;
-      const capTop = new THREE.Mesh(new THREE.CylinderGeometry(0.29, 0.27, 0.05, 18), mat(COL.copDark));
-      capTop.position.y = 1.855;
-      const capBand = new THREE.Mesh(new THREE.CylinderGeometry(0.262, 0.272, 0.045, 18), flat(COL.gold));
-      capBand.position.y = 1.685;
-      const visor = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.045, 0.26), mat(0x0d1730));
-      visor.position.set(0, 1.655, 0.245);
-      visor.rotation.x = 0.24;
-      const capBadge = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.03), flat(COL.gold));
-      capBadge.position.set(0, 1.755, 0.25);
-      g.add(capCrown, capTop, capBand, visor, capBadge);
-
-      // Build 4: 背中に「POLICE」のロゴ（上から見ても警官だと分かる）
-      const backPatch = new THREE.Mesh(
-        new THREE.PlaneGeometry(0.46, 0.17),
-        new THREE.MeshBasicMaterial({ map: policePatchTexture(), transparent: true }),
-      );
-      backPatch.position.set(0, 1.08, -0.187);
-      backPatch.rotation.y = Math.PI;
-      g.add(backPatch);
-      parts.backPatch = backPatch;
-
-      // パトランプ（赤・青）— 常に点滅
-      const lampR = new THREE.Mesh(new THREE.SphereGeometry(0.07, 10, 8), flat(COL.red));
-      lampR.position.set(-0.11, 1.915, 0);
-      const lampB = new THREE.Mesh(new THREE.SphereGeometry(0.07, 10, 8), flat(0x4cc2ff));
-      lampB.position.set(0.11, 1.915, 0);
-      g.add(lampR, lampB);
+      // パトランプ（赤・青）— 頭上で点滅する
+      const lampR = new THREE.Mesh(new THREE.SphereGeometry(0.075, 10, 8), flat(COL.red));
+      lampR.position.set(-0.16, 0.6, 0);
+      const lampB = new THREE.Mesh(new THREE.SphereGeometry(0.075, 10, 8), flat(0x4cc2ff));
+      lampB.position.set(0.16, 0.6, 0);
+      head.add(lampR, lampB);
       parts.lampR = lampR;
       parts.lampB = lampB;
     } else {
-      // 黒×白ボーダーの胴に、黒のベルト
-      const belt = new THREE.Mesh(new THREE.BoxGeometry(0.63, 0.1, 0.39), mat(0x14161d));
-      belt.position.y = 0.73;
-      const pouch = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.16, 0.1), mat(0x3a3742));
-      pouch.position.set(0.22, 0.7, 0.2);
-      g.add(belt, pouch);
-
-      // 目出しマスク（黒）— 目の白はマスクの上に重ねる
-      const mask = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.13, 0.4), mat(COL.mask));
-      mask.position.y = 1.535;
-      for (const side of [-1, 1]) {
-        const eye = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.07, 0.02), flat(0xffffff));
-        eye.position.set(side * 0.09, 1.535, 0.205);
-        const pupil = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.05, 0.02), flat(0x11131a));
-        pupil.position.set(side * 0.09, 1.535, 0.22);
-        g.add(eye, pupil);
-      }
-      g.add(mask);
-
       // 赤いニット帽（白い折り返し＋ポンポン）
-      const beanie = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.235, 0.17, 16), mat(COL.beanie));
-      beanie.position.y = 1.75;
-      const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.245, 0.245, 0.08, 16), mat(0xf1f3f8));
-      brim.position.y = 1.68;
-      const pom = new THREE.Mesh(new THREE.SphereGeometry(0.075, 10, 8), mat(0xf1f3f8));
-      pom.position.y = 1.87;
-      g.add(beanie, brim, pom);
+      const beanie = block(0.68, 0.24, 0.64, mat(COL.beanie), 0.07);
+      beanie.position.y = 0.35;
+      const brim = block(0.71, 0.1, 0.66, mat(0xf1f3f8), 0.02);
+      brim.position.y = 0.23;
+      const pom = new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 8), mat(0xf1f3f8));
+      pom.position.y = 0.5;
+      // 目出しマスク（黒）— 目の白はマスクの上に重ねる
+      const mask = block(0.66, 0.2, 0.62, mat(COL.mask), 0.03);
+      mask.position.y = 0.06;
+      head.add(beanie, brim, pom, mask);
+    }
+    g.add(head);
 
-      // 背中のお宝袋（唐草風の紐＋金貨）
-      const sack = new THREE.Mesh(new THREE.IcosahedronGeometry(0.28, 1), mat(0x34313c));
-      sack.scale.set(1, 1.12, 0.85);
-      sack.position.set(0, 0.98, -0.34);
-      const tie = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 0.1, 8), flat(COL.gold));
-      tie.position.set(0, 1.24, -0.34);
-      const coin = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.02, 8), flat(COL.gold));
+    // ---- 腕（肩を軸に振る）----
+    for (const side of [-1, 1]) {
+      const sh = new THREE.Group();
+      sh.position.set(side * 0.47, 1.3, 0);
+      const arm = block(0.21, 0.54, 0.23, bodyMat, 0.04);
+      arm.position.y = -0.26;
+      const cuff = block(0.23, 0.1, 0.25, isCop ? flat(0xd8e8ff) : mat(0xf1f3f8), 0.01);
+      cuff.position.y = -0.52;
+      cuff.castShadow = false;
+      const hand = block(0.19, 0.17, 0.21, skinMat, 0.04);
+      hand.position.y = -0.63;
+      sh.add(arm, cuff, hand);
+      g.add(sh);
+      parts[side < 0 ? 'armL' : 'armR'] = sh;
+    }
+
+    if (isCop) {
+      // 胸のシャツ＋反射帯＋金バッジ＋肩章
+      const shirt = block(0.34, 0.26, 0.03, mat(0x7fb0f0, { emissive: 0x0b1f4a, emissiveIntensity: 0.3 }), 0.01);
+      shirt.position.set(0, 1.12, 0.215);
+      shirt.castShadow = false;
+      const band = block(0.74, 0.06, 0.44, flat(0xd8e8ff), 0.01);
+      band.position.y = 1.24;
+      band.castShadow = false;
+      const buckle = block(0.14, 0.09, 0.04, flat(COL.gold), 0.005);
+      buckle.position.set(0, 0.74, 0.23);
+      buckle.castShadow = false;
+      const badge = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.02, 6), flat(COL.gold));
+      badge.rotation.x = Math.PI / 2;
+      badge.position.set(-0.16, 1.12, 0.23);
+      for (const side of [-1, 1]) {
+        const ep = block(0.18, 0.05, 0.2, flat(COL.gold), 0.005);
+        ep.position.set(side * 0.3, 1.43, 0);
+        ep.castShadow = false;
+        g.add(ep);
+      }
+      g.add(shirt, band, buckle, badge);
+
+      // 背中に「POLICE」のロゴ（追いかけている側がひと目で分かる）
+      const backPatch = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.5, 0.19),
+        new THREE.MeshBasicMaterial({ map: policePatchTexture(), transparent: true }),
+      );
+      backPatch.position.set(0, 1.1, -0.216);
+      backPatch.rotation.y = Math.PI;
+      g.add(backPatch);
+      parts.backPatch = backPatch;
+    } else {
+      // 泥棒：腰の袋、背中のお宝袋、金貨
+      const pouch = block(0.2, 0.18, 0.12, mat(0x3a3742), 0.03);
+      pouch.position.set(0.26, 0.72, 0.22);
+      const sack = new THREE.Mesh(new THREE.IcosahedronGeometry(0.32, 1), mat(0x34313c));
+      sack.scale.set(1, 1.12, 0.9);
+      sack.position.set(0, 1.0, -0.4);
+      const tie = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 0.1, 8), flat(COL.gold));
+      tie.position.set(0, 1.29, -0.4);
+      const coin = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.02, 8), flat(COL.gold));
       coin.rotation.x = Math.PI / 2;
-      coin.position.set(0.16, 0.95, -0.5);
-      g.add(sack, tie, coin);
+      coin.position.set(0.18, 0.98, -0.56);
+      g.add(pouch, sack, tie, coin);
     }
 
     // ---- お宝を運搬中は背中に光る宝箱 ----
     const carry = new THREE.Group();
-    const chest = new THREE.Mesh(
-      new THREE.BoxGeometry(0.44, 0.36, 0.3),
-      new THREE.MeshLambertMaterial({
-        color: COL.gold,
-        emissive: 0x8a5200,
-        emissiveIntensity: 0.7,
-      }),
-    );
-    const lid = new THREE.Mesh(
-      new THREE.BoxGeometry(0.48, 0.09, 0.33),
-      new THREE.MeshLambertMaterial({ color: COL.goldDark, emissive: 0x5a3500, emissiveIntensity: 0.6 }),
-    );
-    lid.position.y = 0.22;
+    const chest = block(0.46, 0.38, 0.3, new THREE.MeshLambertMaterial({ color: COL.gold, emissive: 0x8a5200, emissiveIntensity: 0.7 }), 0.04);
+    const lid = block(0.5, 0.1, 0.34, new THREE.MeshLambertMaterial({ color: COL.goldDark, emissive: 0x5a3500, emissiveIntensity: 0.6 }), 0.02);
+    lid.position.y = 0.23;
     const glow = new THREE.Sprite(
       new THREE.SpriteMaterial({
         map: glowTexture('rgba(255,214,90,0.95)', 'rgba(255,190,40,0)'),
@@ -2153,49 +2235,40 @@ export class World {
         opacity: 0.85,
       }),
     );
-    glow.scale.set(1.15, 1.15, 1);
+    glow.scale.set(1.2, 1.2, 1);
     glow.material.blending = THREE.AdditiveBlending;
     carry.add(chest, lid, glow);
-    carry.position.set(0, 1.1, -0.46);
+    carry.position.set(0, 1.2, -0.52);
     carry.visible = false;
     g.add(carry);
 
-    // ---- Build 4: 頭上の識別タグ（自分は YOU、仲間は A / B / C …） ----
-    // Build 5: スマホでも読める大きさに拡大（プレイの邪魔をしない高さはそのまま）
-    // Build 7: もうワンサイズ拡大（1.26×0.63 / 0.84×0.42 → 1.36×0.68 / 0.92×0.46）。
-    //          グループの CHAR_SCALE も掛かるので、画面では約 1.25 倍に見える。
+    // ---- 頭上の識別タグ（自分は YOU、仲間は A / B / C …）----
     const tagText = a.isPlayer ? 'YOU' : tagLetter(a.name);
     const tag = new THREE.Sprite(
       new THREE.SpriteMaterial({
         map: tagTexFor(tagText, isCop ? 'cop' : 'thief', a.isPlayer),
         transparent: true,
         depthWrite: false,
-        // 自分のタグだけは建物越しでも見えるようにする（自分を見失わない）
         depthTest: !a.isPlayer,
       }),
     );
     tag.scale.set(a.isPlayer ? 1.36 : 0.92, a.isPlayer ? 0.68 : 0.46, 1);
-    tag.position.set(0, a.isPlayer ? 2.38 : 2.26, 0);
+    tag.position.set(0, a.isPlayer ? 2.78 : 2.62, 0);
     tag.renderOrder = 6;
     g.add(tag);
 
     // 足元の影
     const shadow = new THREE.Mesh(
-      new THREE.CircleGeometry(0.5, 18),
-      new THREE.MeshBasicMaterial({ color: 0x0d1a10, transparent: true, opacity: 0.2 }),
+      new THREE.CircleGeometry(0.58, 18),
+      new THREE.MeshBasicMaterial({ color: 0x0d1a10, transparent: true, opacity: 0.22 }),
     );
     shadow.rotation.x = -Math.PI / 2;
-    shadow.position.y = 0.07;
+    shadow.position.y = 0.06;
 
-    // Build 4: 救出直後の保護リング（2.5秒の無敵＋ちょい加速の目印）
+    // 救出直後の保護リング（2.5秒の無敵＋ちょい加速の目印）
     const rescueRing = new THREE.Mesh(
-      new THREE.TorusGeometry(0.74, 0.09, 8, 26),
-      new THREE.MeshBasicMaterial({
-        color: 0x8fffc0,
-        transparent: true,
-        opacity: 0.9,
-        depthWrite: false,
-      }),
+      new THREE.TorusGeometry(0.8, 0.09, 8, 26),
+      new THREE.MeshBasicMaterial({ color: 0x8fffc0, transparent: true, opacity: 0.9, depthWrite: false }),
     );
     rescueRing.rotation.x = -Math.PI / 2;
     rescueRing.position.y = 0.15;
@@ -2204,14 +2277,13 @@ export class World {
 
     // 正体発覚マーク
     const alert = new THREE.Sprite(makeLabel('!', '#ffffff', 'rgba(214,40,40,0.96)', 120));
-    alert.scale.set(1.4, 1.4, 1);
-    // Build 5: 識別タグを大きくしたので、重ならないよう上に逃げす
-    alert.position.set(0, 3.25, 0);
+    alert.scale.set(1.5, 1.5, 1);
+    alert.position.set(0, 3.5, 0);
     alert.visible = false;
 
     g.add(shadow, alert);
 
-    // Build 8: 雪の街で「かくれる」と雪だるまに化ける（同じ位置に差し替え）
+    // 雪の街で「かくれる」と雪だるまに化ける（同じ位置に差し替え）
     const snowman = makeSnowman();
     snowman.scale.setScalar(0.82);
     snowman.visible = false;
@@ -2534,12 +2606,18 @@ export class World {
     }
 
     // Build 4: お宝を運んでいる間、足元にゲート方向のガイド矢印
+    // Build 10: 泥棒の姿のスパイが戻している間は、光る台座（元の位置）へ案内する
     if (player && this.carryGuide) {
       const show = player.carrying != null && player.state === 'free' && this.view !== 'map';
       this.carryGuide.visible = show;
       if (show) {
-        const gx = this.map.gate.x - player.x;
-        const gz = this.map.gate.z - player.z;
+        let goal = this.map.gate;
+        if (player.role === ROLE.THIEF_SPY) {
+          const t = game.treasures[player.carrying];
+          if (t && t.state === 'returning') goal = t.home;
+        }
+        const gx = goal.x - player.x;
+        const gz = goal.z - player.z;
         const d = Math.hypot(gx, gz) || 1;
         const ahead = Math.min(2.4, Math.max(1.3, d * 0.32));
         this.carryGuide.position.set(
@@ -2551,6 +2629,7 @@ export class World {
         this.carryGuide.scale.setScalar(0.92 + Math.sin(this.t * 6) * 0.07);
       }
     }
+    this.updatePedestalNav(game, player);
 
     this.updateStageFx(game, dt);
 
@@ -2624,6 +2703,82 @@ export class World {
     }
   }
 
+  /**
+   * Build 10: 泥棒の姿のスパイが「元の台座」へ戻す時の光るナビ。
+   * 持っているお宝の home（元の場所）にリングと光の柱を立てる。
+   */
+  buildPedestalNav() {
+    // ステージを替えた時に古いナビを残さない
+    if (this.pedestalNav) {
+      this.scene.remove(this.pedestalNav);
+      this.pedestalNav.traverse?.((o) => {
+        o.geometry?.dispose?.();
+        o.material?.dispose?.();
+      });
+      this.pedestalNav = null;
+      this.pedestalGem = null;
+    }
+    const g = new THREE.Group();
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(0.98, 1.32, 36),
+      new THREE.MeshBasicMaterial({
+        color: 0x7dffb0,
+        transparent: true,
+        opacity: 0.8,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.12;
+    const beam = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.3, 0.55, 5.5, 16, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: 0x9dffc4,
+        transparent: true,
+        opacity: 0.12,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    );
+    beam.position.y = 2.8;
+    // 台座の目印（ふわふわ浮くダイヤ）
+    const gem = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.28),
+      new THREE.MeshBasicMaterial({ color: 0xc8ffe0, transparent: true, opacity: 0.9 }),
+    );
+    gem.position.y = 4.6;
+    g.add(ring, beam, gem);
+    this.pedestalGem = gem;
+    g.visible = false;
+    this.pedestalNav = g;
+    this.scene.add(g);
+  }
+
+  updatePedestalNav(game, player) {
+    const nav = this.pedestalNav;
+    if (!nav) return;
+    let show = false;
+    if (player && player.role === ROLE.THIEF_SPY && player.carrying != null) {
+      const t = game.treasures[player.carrying];
+      if (t && t.state === 'returning') {
+        nav.position.set(t.home.x, 0, t.home.z);
+        show = true;
+      }
+    }
+    nav.visible = show;
+    if (show) {
+      const ring = nav.children[0];
+      ring.rotation.z += 0.02;
+      ring.scale.setScalar(1 + Math.sin(this.t * 4) * 0.06);
+      nav.children[1].material.opacity = 0.09 + Math.sin(this.t * 3) * 0.04;
+      if (this.pedestalGem) {
+        this.pedestalGem.rotation.y += 0.03;
+        this.pedestalGem.position.y = 4.6 + Math.sin(this.t * 2.2) * 0.18;
+      }
+    }
+  }
+
   /** 牢屋ビューのパン（スティック入力 −1..1 をフレームごとに渡す） */
   panLookBy(dx, dz) {
     const b = this.map.bounds;
@@ -2640,6 +2795,51 @@ export class World {
     this.lookPan = { x: this.map.jail.x - 10, z: this.map.jail.z - 4 };
     this._inJailView = true; // 手動で合わせた位置を次のフレームで上書きしない
     return this.lookPan;
+  }
+
+  /**
+   * Build 10: 右ドラッグでカメラを回す。
+   * dx/dy は CSS ピクセル。右へドラッグ＝視点が右へ回り、下へドラッグ＝見下ろす。
+   */
+  orbit(dx, dy) {
+    this.camYaw -= dx * 0.0062;
+    const lo = 0.16;
+    const hi = 1.12;
+    this.camPitch = Math.min(hi, Math.max(lo, this.camPitch + dy * 0.0042));
+    this.manualAt = performance.now();
+  }
+
+  /** 試合開始時などに、キャラの真後ろへカメラを合わせる */
+  resetMatchCamera(player, yawOffset = 0) {
+    this.camYaw = (player && Number.isFinite(player.dir) ? player.dir : 0) + Math.PI + yawOffset;
+    this.camPitch = 0.4;
+    this.wallPitch = 0.4;
+    this.camDist = 9.6;
+    this.manualAt = performance.now() - 4000;
+    this.snapCamera();
+  }
+
+  /**
+   * Build 10: カメラのブームが建物に遮られる割合（1 = 何もない）。
+   * 建物の上を越せる高さになったら遮らない。低い車・生け垣は無視する。
+   */
+  camFreeFraction(pivot, dir, dist) {
+    const obstacles = this.map.obstacles || [];
+    const ex = pivot.x + dir.x * dist;
+    const ez = pivot.z + dir.z * dist;
+    let best = 1;
+    for (const o of obstacles) {
+      const h = o.h ?? 4;
+      if (h < 2.0) continue;
+      const r = segmentRectRange(pivot.x, pivot.z, ex, ez, o.x, o.z, o.w / 2, o.d / 2);
+      if (!r) continue;
+      const t0 = Math.max(0, r[0]);
+      if (t0 >= best) continue;
+      const y = pivot.y + dir.y * dist * t0;
+      if (y > h + 0.5) continue; // 建物の上を越している
+      best = Math.max(0, t0 - 0.35 / Math.max(0.001, dist));
+    }
+    return best;
   }
 
   cameraPose(player) {
@@ -2663,18 +2863,80 @@ export class World {
     }
     const follow = this.view === 'follow';
     const overview = this.view === 'map';
-    const focus = follow
-      ? new THREE.Vector3(player.x, 0.9, player.z)
-      : overview
-        ? new THREE.Vector3(0, 0, 14)
-        : new THREE.Vector3(player.x, 0, player.z + 2);
-    let offset = new THREE.Vector3(0, 25 + (this.camLift || 0), 22);
-    if (this.view === 'top') offset = new THREE.Vector3(0, 70, 13);
     if (overview) {
       const tilt = this.overviewTilt ?? 0.42;
-      offset = new THREE.Vector3(0, this.overviewHeightFor(tilt), this.overviewHeightFor(tilt) * tilt);
+      const focus = new THREE.Vector3(0, 0, 14);
+      const offset = new THREE.Vector3(0, this.overviewHeightFor(tilt), this.overviewHeightFor(tilt) * tilt);
+      return { focus, desired: focus.clone().add(offset), follow, overview };
     }
-    return { focus, desired: focus.clone().add(offset), follow, overview };
+    if (this.view === 'top') {
+      const focus = new THREE.Vector3(player.x, 0, player.z + 2);
+      const offset = new THREE.Vector3(0, 70, 13);
+      return { focus, desired: focus.clone().add(offset), follow, overview };
+    }
+
+    // ---- Build 10: 三人称チェイスカメラ ----
+    const focus = new THREE.Vector3(player.x, (player.y || 0) + 1.25, player.z);
+    const portrait = (this.camera.aspect || 1.7) < 1;
+    const baseDist = 9.6 * (portrait ? 1.3 : 1);
+    const minDist = Math.min(baseDist, this.camMinDistance * (portrait ? 1.1 : 1));
+    const dirFor = (pitch) =>
+      new THREE.Vector3(
+        Math.sin(this.camYaw) * Math.cos(pitch),
+        Math.sin(pitch),
+        Math.cos(this.camYaw) * Math.cos(pitch),
+      );
+    // 壁際では距離を詰めるより、少し上から見越す（キャラが画面いっぱいにならない）
+    let pitch = this.camPitch;
+    let bestFree = this.camFreeFraction(focus, dirFor(pitch), baseDist);
+    for (let p = pitch + 0.06; p <= 0.95 && bestFree * baseDist < minDist; p += 0.06) {
+      const f = this.camFreeFraction(focus, dirFor(p), baseDist);
+      if (f > bestFree) {
+        bestFree = f;
+        pitch = p;
+      }
+    }
+    const dir = dirFor(pitch);
+    const free = this.camFreeFraction(focus, dir, baseDist);
+    // 壁は「距離でなく高さで越す」：最低距離は守り、建物は透かす（updateOcclusion）
+    const dist = Math.max(minDist, baseDist * free);
+    const desired = focus.clone().addScaledVector(dir, dist);
+    // 会場の外へは出ない（外壁の外の何もない空を見せない）
+    const b = this.map.bounds;
+    const inset = 1.4;
+    desired.x = Math.min(b.maxX - inset, Math.max(b.minX + inset, desired.x));
+    desired.z = Math.min(b.maxZ - inset, Math.max(b.minZ + inset, desired.z));
+    // クランプで近づきすぎたら、横へ回って距離を取り戻す。
+    // ただし最低距離（6.2m）を満たせない候補は選ばない（壁に張り付いて画面が潰れるのを防ぐ）。
+    const horiz = Math.hypot(desired.x - focus.x, desired.z - focus.z);
+    if (horiz < minDist * 0.98) {
+      let bestX = desired.x;
+      let bestZ = desired.z;
+      let bestH = horiz;
+      for (const a of [0.45, -0.45, 0.85, -0.85, 1.25, -1.25, 1.7, -1.7]) {
+        const yaw = this.camYaw + a;
+        const d = new THREE.Vector3(
+          Math.sin(yaw) * Math.cos(pitch),
+          Math.sin(pitch),
+          Math.cos(yaw) * Math.cos(pitch),
+        );
+        const f = this.camFreeFraction(focus, d, baseDist);
+        const dd = Math.max(minDist, baseDist * f);
+        const cx = Math.min(b.maxX - inset, Math.max(b.minX + inset, focus.x + d.x * dd));
+        const cz = Math.min(b.maxZ - inset, Math.max(b.minZ + inset, focus.z + d.z * dd));
+        const h = Math.hypot(cx - focus.x, cz - focus.z);
+        if (h >= minDist * 0.98 && h > bestH + 0.2) {
+          bestH = h;
+          bestX = cx;
+          bestZ = cz;
+        }
+      }
+      desired.x = bestX;
+      desired.z = bestZ;
+    }
+    this.wallPitch = pitch;
+    this.camDistWanted = dist;
+    return { focus, desired, follow, overview };
   }
 
   /** 街全体が画面に収まる俯瞰カメラの高さ（アスペクトごとに一度だけ計算） */
@@ -2724,11 +2986,25 @@ export class World {
 
   updateCamera(player, dt) {
     if (player) {
-      const { focus, desired, follow, jail } = this.cameraPose(player);
+      // 手を離している間は、走る向きの後ろへゆっくり寄る（追いかけ感）
+      const jail = player.state === 'jailed' || player.state === 'detained';
+      if (this.view === 'follow' && !jail && player.moving) {
+        const idleMs = performance.now() - (this.manualAt || 0);
+        if (idleMs > 2200) {
+          const behind = (player.dir || 0) + Math.PI;
+          const away = -Math.cos((player.dir || 0) - this.camYaw);
+          if (away > 0.45) {
+            let d = behind - this.camYaw;
+            d = Math.atan2(Math.sin(d), Math.cos(d));
+            this.camYaw += d * Math.min(1, dt * 1.5);
+          }
+        }
+      }
+      const { focus, desired, follow, jail: inJail } = this.cameraPose(player);
       this.camera.up.set(0, 1, 0);
-      const k = jail ? 6.0 : follow ? 5.0 : 3.0;
+      const k = inJail ? 6.0 : follow ? 6.5 : 3.0;
       this.camera.position.lerp(desired, Math.min(1, dt * k));
-      this.camTarget.lerp(focus, Math.min(1, dt * (jail ? 7 : 6)));
+      this.camTarget.lerp(focus, Math.min(1, dt * (inJail ? 7 : 7.5)));
       this.camera.lookAt(this.camTarget);
     }
   }
