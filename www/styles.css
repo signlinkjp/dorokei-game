@@ -658,6 +658,7 @@ html, body {
   /* Build 10: 縦持ちではレーダーを上段ボタンの下へ（左上のHUDと重ならない） */
   .radar { top: calc(max(10px, env(safe-area-inset-top)) + 54px); padding: 4px; }
   /* Build 7: レーダーを 118 → 160px に拡大（左のHUDとは重ならない幅に調整） */
+  /* Build 10: 縦持ちは上段ボタンの下へ移動したため 160px → 152px に微調整（履歴: #minimap { width: 160px !important; }） */
   #minimap { width: 152px !important; height: 152px !important; }
   .role-card { padding: 6px 9px 7px; }
   .role-tag { font-size: 10.5px; padding: 2px 8px; }
