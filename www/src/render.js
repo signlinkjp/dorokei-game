@@ -10,10 +10,20 @@ import {
   airplaneState,
   mulberry32,
 } from './core.js';
+// Build 11: カメラと操作の数値は ICE WOLF と共通（camera.js のコメント参照）。
+import { CAMERA, FOV, PORTRAIT_PULL, clamp } from './camera.js';
 
 // Build 7: キャラクター本体と頭上の識別タグをそれぞれワンサイズ拡大（トモアキさん指定）。
 // 当たり判定（cfg.radius 0.62）はゲーム側の値なので、見た目だけを大きくしている。
 export const CHAR_SCALE = 1.16;
+
+/** a から b への最短の向き（ラジアン・符号付き）。ICE WOLF と同じ。 */
+function angleDelta(a, b) {
+  let d = b - a;
+  while (d > Math.PI) d -= Math.PI * 2;
+  while (d < -Math.PI) d += Math.PI * 2;
+  return d;
+}
 
 const COL = {
   copBody: 0x2a55b8, // 紺に近い深い青のポリスユニフォーム
@@ -545,19 +555,19 @@ export class World {
     this.scene.background = makeSky(this.theme.sky);
     this.scene.fog = new THREE.Fog(this.theme.fog, this.theme.fogNear, this.theme.fogFar);
 
-    this.camera = new THREE.PerspectiveCamera(52, 1, 0.1, 500);
+    this.camera = new THREE.PerspectiveCamera(FOV.portrait, 1, 0.1, 500);
     this.camera.position.set(-20, 26, 60);
     this.view = 'follow';
     this.camTarget = new THREE.Vector3(0, 0, 0);
-    // ---- Build 10: 三人称オービットカメラ（ICE WOLF と同じ考え方）----
+    // ---- Build 11: 三人称チェイスカメラは ICE WOLF と同一 ----
     // camYaw は「キャラからカメラへの向き」。キャラの後ろ＝向き + PI。
     this.camYaw = Math.PI;
-    this.camPitch = 0.4;
-    this.camDist = 9.6;
-    this.camDistWanted = 9.6;
-    this.wallPitch = 0.4;
-    this.manualAt = 0;
-    this.camMinDistance = 6.2; // 壁際でもこれ以上離す（視界が潰れない対策）
+    this.camPitch = CAMERA.pitch;
+    this.camDist = CAMERA.distance;
+    this.camDistWanted = CAMERA.distance;
+    this.wallPitch = CAMERA.pitch;
+    this.manualAt = -1e9;
+    this.distanceOverride = 0; // 0 = 調整済みの距離（撮影・テスト用に固定できる）
     this.t = 0;
     this.game = null;
 
@@ -1622,24 +1632,27 @@ export class World {
    * ビルの裏に入っても自キャラを見失わない。
    */
   updateOcclusion(player) {
-    if (!player || !this.buildings) return;
+    if (!this.buildings) return;
+    // 俯瞰・牢屋・マップでは透かさない（建物は元の濃さへ戻す）
     const cam = this.camera.position;
-    const dx = player.x - cam.x;
-    const dy = 1.0 - cam.y;
-    const dz = player.z - cam.z;
+    const dx = player ? player.x - cam.x : 0;
+    const dy = player ? (player.y || 0) + 0.4 - cam.y : 0;
+    const dz = player ? player.z - cam.z : 0;
     const segLen = Math.hypot(dx, dz) || 1;
     const pad = 0.9 / segLen;
     let any = 0;
     for (const b of this.buildings) {
       let block = false;
-      const r = segmentRectRange(cam.x, cam.z, player.x, player.z, b.x, b.z, b.hw, b.hd);
-      if (r) {
-        const t0 = Math.max(0, r[0] + pad);
-        const t1 = Math.min(1, r[1] - pad);
-        if (t1 > t0) block = cam.y + dy * t1 < b.h;
+      if (player) {
+        const r = segmentRectRange(cam.x, cam.z, player.x, player.z, b.x, b.z, b.hw, b.hd);
+        if (r) {
+          const t0 = Math.max(0, r[0] + pad);
+          const t1 = Math.min(1, r[1] - pad);
+          if (t1 > t0) block = cam.y + dy * t1 < b.h;
+        }
       }
       if (block) any++;
-      const want = block ? 0.3 : 1;
+      const want = block ? CAMERA.occludedOpacity : 1;
       b.fade += (want - b.fade) * 0.16;
       if (Math.abs(b.fade - want) < 0.004) b.fade = want;
       for (const m of b.mats) {
@@ -1656,13 +1669,15 @@ export class World {
 
     // 高い建物のそばでは、カメラを少し高い位置へ上げる（見下ろして建物を越す）
     let near = 0;
-    for (const b of this.buildings) {
-      const ddx = Math.max(Math.abs(player.x - b.x) - b.hw, 0);
-      const ddz = Math.max(Math.abs(player.z - b.z) - b.hd, 0);
-      if (Math.hypot(ddx, ddz) < 6.5) near = Math.max(near, b.h);
+    if (player) {
+      for (const b of this.buildings) {
+        const ddx = Math.max(Math.abs(player.x - b.x) - b.hw, 0);
+        const ddz = Math.max(Math.abs(player.z - b.z) - b.hd, 0);
+        if (Math.hypot(ddx, ddz) < CAMERA.liftRange) near = Math.max(near, b.h);
+      }
     }
-    const wantLift = near > 8 ? 5 : 0;
-    this.camLift += (wantLift - this.camLift) * 0.12;
+    const wantLift = near > 6 ? CAMERA.lift : 0;
+    this.camLift += (wantLift - this.camLift) * 0.1;
     if (Math.abs(this.camLift - wantLift) < 0.02) this.camLift = wantLift;
   }
 
@@ -2342,6 +2357,8 @@ export class World {
     const h = this.canvas.clientHeight || window.innerHeight;
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
+    // Build 11: 広角レンズでないと街が「通路」に見える（ICE WOLF と同じ 76/72）。
+    this.camera.fov = w / h < 1 ? FOV.portrait : FOV.landscape;
     this.camera.updateProjectionMatrix();
   }
 
@@ -2390,10 +2407,11 @@ export class World {
       g.position.set(a.x, a.y || 0, a.z);
       // Build 7: 進行方向の切り替わりを数フレームかけて回す。
       // （a.dir は瞬間的に 180° 反ることがあり、そのまま入れるとキャラが"バッ"と反転して見えていた）
+      // Build 11: 回す速さは ICE WOLF と同じ 14（操作に対する向き直りの手触りを揃える）
       const wantDir = a.dir;
       let dAng = wantDir - g.rotation.y;
       dAng = Math.atan2(Math.sin(dAng), Math.cos(dAng));
-      g.rotation.y += dAng * Math.min(1, dt * 16);
+      g.rotation.y += dAng * Math.min(1, dt * 14);
       const parts = g.userData.parts;
       const swing = a.moving ? Math.sin(this.t * 11 + a.id) * 0.62 : 0;
       const bob = a.moving
@@ -2633,10 +2651,7 @@ export class World {
 
     this.updateStageFx(game, dt);
 
-    // Build 4: 建物の遮りを透かす（ビルの裏でも自キャラを見失わない）
-    this.updateOcclusion(player);
-
-    // カメラ
+    // カメラ（内側で建物の遮蔽と壁越しの処理も行う）
     this.updateCamera(player, dt);
   }
 
@@ -2798,30 +2813,34 @@ export class World {
   }
 
   /**
-   * Build 10: 右ドラッグでカメラを回す。
+   * Build 11: 右ドラッグでカメラを回す（ICE WOLF と同じ感度・同じ可動域）。
    * dx/dy は CSS ピクセル。右へドラッグ＝視点が右へ回り、下へドラッグ＝見下ろす。
    */
   orbit(dx, dy) {
-    this.camYaw -= dx * 0.0062;
-    const lo = 0.16;
-    const hi = 1.12;
-    this.camPitch = Math.min(hi, Math.max(lo, this.camPitch + dy * 0.0042));
+    this.camYaw -= dx * CAMERA.orbitSensitivity;
+    this.camPitch = clamp(
+      this.camPitch + dy * CAMERA.pitchSensitivity,
+      CAMERA.pitchMin,
+      CAMERA.pitchMax,
+    );
     this.manualAt = performance.now();
   }
 
   /** 試合開始時などに、キャラの真後ろへカメラを合わせる */
-  resetMatchCamera(player, yawOffset = 0) {
+  resetMatchCamera(player, yawOffset = 0, pitch = CAMERA.pitch, dist = CAMERA.distance) {
     this.camYaw = (player && Number.isFinite(player.dir) ? player.dir : 0) + Math.PI + yawOffset;
-    this.camPitch = 0.4;
-    this.wallPitch = 0.4;
-    this.camDist = 9.6;
-    this.manualAt = performance.now() - 4000;
+    this.camPitch = clamp(pitch, CAMERA.pitchMin, CAMERA.pitchMax);
+    this.wallPitch = this.camPitch;
+    this.camDist = dist;
+    this.camDistWanted = dist;
+    this.manualAt = performance.now() - CAMERA.autoAlignMs - 1;
+    this.camLift = 0;
     this.snapCamera();
   }
 
   /**
-   * Build 10: カメラのブームが建物に遮られる割合（1 = 何もない）。
-   * 建物の上を越せる高さになったら遮らない。低い車・生け垣は無視する。
+   * カメラのブームが建物に遮られる割合（1 = 何もない）。ICE WOLF と同じ判定：
+   * 視線が建物の上を越えていれば遮らない。低い車・生け垣は無視する。
    */
   camFreeFraction(pivot, dir, dist) {
     const obstacles = this.map.obstacles || [];
@@ -2830,24 +2849,25 @@ export class World {
     let best = 1;
     for (const o of obstacles) {
       const h = o.h ?? 4;
-      if (h < 2.0) continue;
+      if (!(h > 0.9)) continue;
       const r = segmentRectRange(pivot.x, pivot.z, ex, ez, o.x, o.z, o.w / 2, o.d / 2);
       if (!r) continue;
       const t0 = Math.max(0, r[0]);
       if (t0 >= best) continue;
       const y = pivot.y + dir.y * dist * t0;
-      if (y > h + 0.5) continue; // 建物の上を越している
-      best = Math.max(0, t0 - 0.35 / Math.max(0.001, dist));
+      if (y > h + 0.3) continue; // 建物の上を越している
+      best = Math.max(0, t0 - CAMERA.collisionPad / Math.max(0.001, dist));
     }
     return best;
   }
 
-  cameraPose(player) {
+  cameraPose(player, dt = 0) {
     // キャラ図鑑用の固定カメラ（スクリーンショット用 ?chars=1）
     if (this.view === 'chars') {
       const f = this.charFocus || { x: 0, z: 20 };
       const focus = new THREE.Vector3(f.x, 1.05, f.z);
-      return { focus, desired: focus.clone().add(new THREE.Vector3(0, 1.45, 7.0)), follow: false, overview: false };
+      const desired = focus.clone().add(new THREE.Vector3(0, 1.45, 7.0));
+      return { focus, desired, look: focus, follow: false, overview: false };
     }
     // 牢屋・拘束中は俯瞰カメラ：スティックで街を見渡せる（自キャラは牢屋に残す）
     if (player && (player.state === 'jailed' || player.state === 'detained')) {
@@ -2856,6 +2876,7 @@ export class World {
       return {
         focus,
         desired: focus.clone().add(offset),
+        look: focus,
         follow: false,
         overview: false,
         jail: true,
@@ -2867,76 +2888,127 @@ export class World {
       const tilt = this.overviewTilt ?? 0.42;
       const focus = new THREE.Vector3(0, 0, 14);
       const offset = new THREE.Vector3(0, this.overviewHeightFor(tilt), this.overviewHeightFor(tilt) * tilt);
-      return { focus, desired: focus.clone().add(offset), follow, overview };
+      return { focus, desired: focus.clone().add(offset), look: focus, follow, overview };
     }
     if (this.view === 'top') {
       const focus = new THREE.Vector3(player.x, 0, player.z + 2);
       const offset = new THREE.Vector3(0, 70, 13);
-      return { focus, desired: focus.clone().add(offset), follow, overview };
+      return { focus, desired: focus.clone().add(offset), look: focus, follow, overview };
     }
 
-    // ---- Build 10: 三人称チェイスカメラ ----
-    const focus = new THREE.Vector3(player.x, (player.y || 0) + 1.25, player.z);
+    // ---- Build 11: 三人称チェイスカメラ（ICE WOLF と同一の数値・挙動）----
+    const pivot = new THREE.Vector3(player.x, (player.y || 0) + CAMERA.lookHeight, player.z);
+    // 進む向きへ少しだけ先を見せる（画面の先＝これから進む場所）
+    let leadX = 0;
+    let leadZ = 0;
+    if (player.moving) {
+      leadX = Math.sin(player.dir || 0) * CAMERA.lead;
+      leadZ = Math.cos(player.dir || 0) * CAMERA.lead;
+    }
+    // 手を離してしばらくしたら、走る背中へ自然に回り込む（横歩き中はそのまま）
+    if (player.moving && dt > 0) {
+      const idle = performance.now() - (this.manualAt || 0);
+      if (idle > CAMERA.autoAlignMs) {
+        const away = -Math.cos((player.dir || 0) - this.camYaw);
+        if (away > 0.45) {
+          const behind = (player.dir || 0) + Math.PI;
+          this.camYaw += angleDelta(this.camYaw, behind) * Math.min(1, dt * CAMERA.autoAlignRate);
+        }
+      }
+    }
     const portrait = (this.camera.aspect || 1.7) < 1;
-    const baseDist = 9.6 * (portrait ? 1.3 : 1);
-    const minDist = Math.min(baseDist, this.camMinDistance * (portrait ? 1.1 : 1));
+    // 縦持ちの電話は景色が細く切れるので、少しだけ引いて立つ
+    const baseDist =
+      (this.distanceOverride || CAMERA.distance) * (portrait ? PORTRAIT_PULL.distance : 1);
+    const minDist = Math.min(
+      baseDist,
+      CAMERA.minDistance * (portrait ? PORTRAIT_PULL.minDistance : 1),
+    );
     const dirFor = (pitch) =>
       new THREE.Vector3(
         Math.sin(this.camYaw) * Math.cos(pitch),
         Math.sin(pitch),
         Math.cos(this.camYaw) * Math.cos(pitch),
       );
-    // 壁際では距離を詰めるより、少し上から見越す（キャラが画面いっぱいにならない）
-    let pitch = this.camPitch;
-    let bestFree = this.camFreeFraction(focus, dirFor(pitch), baseDist);
-    for (let p = pitch + 0.06; p <= 0.95 && bestFree * baseDist < minDist; p += 0.06) {
-      const f = this.camFreeFraction(focus, dirFor(p), baseDist);
-      if (f > bestFree) {
+    // 壁際では距離を詰めるより、上から見越す（キャラが画面いっぱいにならない）
+    let wantedPitch = this.camPitch;
+    let bestFree = this.camFreeFraction(pivot, dirFor(this.camPitch), baseDist);
+    for (
+      let p = this.camPitch + 0.06;
+      p <= CAMERA.wallPitchMax + 1e-6 && bestFree * baseDist < minDist;
+      p += 0.06
+    ) {
+      const f = this.camFreeFraction(pivot, dirFor(p), baseDist);
+      if (f * baseDist > bestFree * baseDist) {
         bestFree = f;
-        pitch = p;
+        wantedPitch = p;
       }
     }
+    const targetPitch = Math.max(this.camPitch, wantedPitch);
+    if (dt <= 0) this.wallPitch = targetPitch;
+    else if (targetPitch <= this.camPitch + 1e-6) this.wallPitch = this.camPitch;
+    else this.wallPitch += (targetPitch - this.wallPitch) * Math.min(1, dt * 4.5);
+    const pitch = Math.max(this.camPitch, this.wallPitch);
     const dir = dirFor(pitch);
-    const free = this.camFreeFraction(focus, dir, baseDist);
+    const free = this.camFreeFraction(pivot, dir, baseDist);
     // 壁は「距離でなく高さで越す」：最低距離は守り、建物は透かす（updateOcclusion）
-    const dist = Math.max(minDist, baseDist * free);
-    const desired = focus.clone().addScaledVector(dir, dist);
+    const target = Math.max(minDist, baseDist * free);
+    this.camDistWanted = target;
+    // 壁に近づくときは即、離れるときはゆっくり
+    if (dt <= 0) this.camDist = target;
+    else {
+      const rate = target < this.camDist ? 1 : Math.min(1, dt * 3.2);
+      this.camDist += (target - this.camDist) * rate;
+    }
+    const desired = new THREE.Vector3(
+      pivot.x + dir.x * this.camDist + leadX,
+      pivot.y + dir.y * this.camDist + this.camLift,
+      pivot.z + dir.z * this.camDist + leadZ,
+    );
     // 会場の外へは出ない（外壁の外の何もない空を見せない）
     const b = this.map.bounds;
-    const inset = 1.4;
-    desired.x = Math.min(b.maxX - inset, Math.max(b.minX + inset, desired.x));
-    desired.z = Math.min(b.maxZ - inset, Math.max(b.minZ + inset, desired.z));
-    // クランプで近づきすぎたら、横へ回って距離を取り戻す。
-    // ただし最低距離（6.2m）を満たせない候補は選ばない（壁に張り付いて画面が潰れるのを防ぐ）。
-    const horiz = Math.hypot(desired.x - focus.x, desired.z - focus.z);
-    if (horiz < minDist * 0.98) {
+    const inset = CAMERA.wallInset;
+    const clampX = (x) => clamp(x, b.minX + inset, b.maxX - inset);
+    const clampZ = (z) => clamp(z, b.minZ + inset, b.maxZ - inset);
+    desired.x = clampX(desired.x);
+    desired.z = clampZ(desired.z);
+    let horiz = Math.hypot(desired.x - pivot.x, desired.z - pivot.z);
+    // 背中が壁なら、カメラは体の上に乗らず壁沿いへ回り込む
+    if (horiz < minDist * 0.9) {
       let bestX = desired.x;
       let bestZ = desired.z;
       let bestH = horiz;
-      for (const a of [0.45, -0.45, 0.85, -0.85, 1.25, -1.25, 1.7, -1.7]) {
-        const yaw = this.camYaw + a;
-        const d = new THREE.Vector3(
-          Math.sin(yaw) * Math.cos(pitch),
-          Math.sin(pitch),
-          Math.cos(yaw) * Math.cos(pitch),
-        );
-        const f = this.camFreeFraction(focus, d, baseDist);
-        const dd = Math.max(minDist, baseDist * f);
-        const cx = Math.min(b.maxX - inset, Math.max(b.minX + inset, focus.x + d.x * dd));
-        const cz = Math.min(b.maxZ - inset, Math.max(b.minZ + inset, focus.z + d.z * dd));
-        const h = Math.hypot(cx - focus.x, cz - focus.z);
-        if (h >= minDist * 0.98 && h > bestH + 0.2) {
-          bestH = h;
+      for (const a of [0.4, -0.4, 0.7, -0.7, 1.0, -1.0]) {
+        const dx = Math.sin(this.camYaw + a) * Math.cos(pitch);
+        const dz = Math.cos(this.camYaw + a) * Math.cos(pitch);
+        const cx = clampX(pivot.x + dx * this.camDist + leadX);
+        const cz = clampZ(pivot.z + dz * this.camDist + leadZ);
+        const h = Math.hypot(cx - pivot.x, cz - pivot.z);
+        if (h > bestH + 0.3) {
           bestX = cx;
           bestZ = cz;
+          bestH = h;
         }
       }
       desired.x = bestX;
       desired.z = bestZ;
+      horiz = bestH;
     }
-    this.wallPitch = pitch;
-    this.camDistWanted = dist;
-    return { focus, desired, follow, overview };
+    // まだ足りない分は高さで買い戻す（壁際で体が画面を埋めない）
+    if (horiz < minDist - 0.4) {
+      const need = Math.sqrt(Math.max(0, minDist * minDist - horiz * horiz));
+      desired.y = Math.max(desired.y, pivot.y + need);
+    }
+    this.camDist = Math.max(
+      this.camDist,
+      Math.hypot(desired.x - pivot.x, desired.y - pivot.y, desired.z - pivot.z),
+    );
+    const look = new THREE.Vector3(
+      pivot.x + leadX * 0.55,
+      pivot.y - 0.1,
+      pivot.z + leadZ * 0.55,
+    );
+    return { focus: pivot, desired, look, follow, overview };
   }
 
   /** 街全体が画面に収まる俯瞰カメラの高さ（アスペクトごとに一度だけ計算） */
@@ -2977,36 +3049,27 @@ export class World {
   snapCamera() {
     const player = this.game?.player;
     if (!player) return;
-    const { focus, desired } = this.cameraPose(player);
+    const { focus, desired, look } = this.cameraPose(player, 0);
     this.camera.up.set(0, 1, 0);
     this.camera.position.copy(desired);
-    this.camTarget.copy(focus);
+    this.camTarget.copy(look || focus);
     this.camera.lookAt(this.camTarget);
   }
 
   updateCamera(player, dt) {
-    if (player) {
-      // 手を離している間は、走る向きの後ろへゆっくり寄る（追いかけ感）
-      const jail = player.state === 'jailed' || player.state === 'detained';
-      if (this.view === 'follow' && !jail && player.moving) {
-        const idleMs = performance.now() - (this.manualAt || 0);
-        if (idleMs > 2200) {
-          const behind = (player.dir || 0) + Math.PI;
-          const away = -Math.cos((player.dir || 0) - this.camYaw);
-          if (away > 0.45) {
-            let d = behind - this.camYaw;
-            d = Math.atan2(Math.sin(d), Math.cos(d));
-            this.camYaw += d * Math.min(1, dt * 1.5);
-          }
-        }
-      }
-      const { focus, desired, follow, jail: inJail } = this.cameraPose(player);
-      this.camera.up.set(0, 1, 0);
-      const k = inJail ? 6.0 : follow ? 6.5 : 3.0;
-      this.camera.position.lerp(desired, Math.min(1, dt * k));
-      this.camTarget.lerp(focus, Math.min(1, dt * (inJail ? 7 : 7.5)));
-      this.camera.lookAt(this.camTarget);
-    }
+    if (!player) return;
+    const pose = this.cameraPose(player, dt);
+    this.camera.up.set(0, 1, 0);
+    const inJail = !!pose.jail;
+    // Build 11: ICE WOLF と同じ「重い追従」（フレームレートに依存しない指数補間）
+    const rate = inJail ? 4.2 : pose.follow ? CAMERA.followRate : 3.0;
+    const k = 1 - Math.exp(-dt * rate);
+    this.camera.position.lerp(pose.desired, k);
+    const lookK = 1 - Math.exp(-dt * (inJail ? 5 : 12));
+    this.camTarget.lerp(pose.look, lookK);
+    this.camera.lookAt(this.camTarget);
+    // カメラとキャラの間の高い建物を透かす（チェイスのときだけ）
+    this.updateOcclusion(pose.follow && !inJail ? player : null);
   }
 
   render() {

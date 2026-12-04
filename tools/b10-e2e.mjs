@@ -52,7 +52,10 @@ page.setDefaultTimeout(60000);
 await page.goto(`${base}?splash=0&pro=1`, { waitUntil: 'load' });
 await page.waitForTimeout(1400);
 
-check((await page.evaluate(() => document.querySelector('.version')?.textContent || '')).includes('Build 10'), 'タイトルが Build 10 表記');
+check(
+  (await page.evaluate(() => document.querySelector('.version')?.textContent || '')).match(/Build (1[01])/),
+  'タイトルが Build 10/11 表記',
+);
 check(await page.evaluate(() => !!document.getElementById('spyBanner')), 'スパイ発覚バナーがある');
 check(await page.evaluate(() => !!document.getElementById('rulePick')), 'お宝の勝ち条件の設定がある');
 

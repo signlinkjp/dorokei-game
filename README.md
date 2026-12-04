@@ -1,4 +1,37 @@
-# DOROKEI — ドロケー × 人狼（Build 10：Roblox級ブロック街・過半数ルール・行動目撃型スパイ）
+# DOROKEI — ドロケー × 人狼（Build 11：カメラと操作を ICE WOLF と完全に統一）
+
+## Build 11 で入ったもの（トモアキさん指示 12-04 16:26）
+
+> 「画面構成は見やすくて良いです（ICEウルフにも採用したいぐらい）
+> ・カメラワークと映る角度と距離感、カメラワークの操作性とキャラの操作性は、ICEウルフと全く同じにしてください」
+
+**カメラと操作の数値を `www/src/camera.js` に集約し、『ICE WOLF』1.2.0 Build 44 の値と実装をそのまま写しました。**
+HUD・レーダー・ボタン配置・牢屋ビュー・俯瞰（マップ全体）といった DOROKEI の見やすい画面はそのままです。
+
+| 項目 | Build 10 | **Build 11（= ICE WOLF）** |
+|---|---|---|
+| 視野角 FOV | 52 | **76（縦）／72（横）** |
+| カメラ距離 | 9.6m（縦は ×1.3） | **13m（縦は ×1.2）** |
+| 見下ろし角 | 0.40rad（上限 1.12） | **0.64rad（可動域 0.28〜0.95）** |
+| 壁越しの上限角 | 0.95rad | **1.16rad** |
+| 注視点の高さ | 1.25m | **0.85m**（見る点は −0.1） |
+| 追従の速さ | `lerp(dt×6.5)` | **指数補間 `1−e^(−dt×9)`** |
+| 先行（lead） | なし | **0.9m** |
+| 手を離して背中へ戻るまで | 2.2秒 | **1.3秒** |
+| 壁際の余白 | 0.35m | **0.42m** |
+| 間に入った建物の不透明度 | 0.30 | **0.26** |
+| 建物のそばでカメラが上がる距離／量 | 6.5m／5m | **7m／2.2m** |
+| スティックの遊び | なし（44pxで全力） | **16%・48pxで全力＋立ち上がり** |
+| カメラの見回し | 画面どこでも（タッチ時は右40%） | **画面の右55%だけ・3px以上動いてから** |
+| 移動の向き | 世界の向き固定 | **カメラ基準（画面の上＝画面の奥）** |
+| キャラの向き直り | dt×16 | **dt×14** |
+
+- 壁際は「距離を詰める」ではなく **「上へ抜ける＋壁沿いに回り込む＋足りない分は高さで買い戻す」**（ICE WOLF Build 42 と同じ）。会場の外には出ません（外壁から 2.0m 内側）。
+- カメラはキャラの胸の高さ 0.85m を見て、走る向きへ 0.9m 先読み。ドラッグを 1.3秒離すと走る背中へ自然に戻ります。
+- 移動は **カメラ基準**：カメラを回しても「画面の上」はいつでも画面の奥。固定スティック／画面タッチ（左45%の浮動スティック）のどちらも同じ遊び・立ち上がりです。
+- 検証：`node tools/cmp-icewolf.mjs`（縦390×844・横1280×588）で FOV・距離・高さ・角度・感度・可動域・効く場所・カメラ基準移動・壁際を実測し、**all camera/control checks passed**。
+- ビルド番号は 11。**TestFlight はまだ発火していない**（まとめてビルド方針）。
+
 
 ## Build 10 で入ったもの（ICE WOLF 級の見た目＋2026-12-03 合意の新バランス）
 
@@ -329,8 +362,8 @@ PATH=/workspace/.tools/node22/bin:$PATH npm run serve   # http://127.0.0.1:8899/
 
 | 操作 | スマホ | PC |
 |---|---|---|
-| 移動 | 左下スティックをドラッグ（設定で「画面タッチ」にすると、画面の好きな場所をドラッグ） | WASD / 矢印キー |
-| カメラ | 画面の右側をドラッグして三人称で回り込む | Q / E（ドラッグも可） |
+| 移動 | 左下スティックをドラッグ（設定で「画面タッチ」にすると、画面の**左45%**ならどこでもドラッグ）。**画面の上へ倒すと画面の奥へ歩く**（カメラ基準） | WASD / 矢印キー（同じくカメラ基準） |
+| カメラ | 画面の**右55%**をドラッグして三人称で回り込む（3px 以上動いてから・感度 0.0062rad/px） | Q / E（ドラッグも可） |
 | 操作方法の切替 | 設定の「操作方法」／プレイ中の ☰ → 🕹️ | 設定モーダル |
 | アクション | 右下の丸ボタン（近くにできることがある時だけ表示。警察=ダッシュ／長押しで解錠・救出） | Space |
 | 視点切替 | 左上「俯瞰／通常」 | V |
@@ -390,12 +423,14 @@ www/
   vendor/three.module.js  Three.js（同梱・オフライン動作）
   src/core.js           コアロジック（描画非依存：役割・捕獲・牢屋・隠れ5秒・捜索・スパイ・勝敗・AI・A*）
   src/render.js         Three.js の街・キャラ（警官／泥棒）・牢屋・お宝・ゲート・捜索波紋・カメラ
+  src/camera.js         カメラと操作の数値（ICE WOLF 1.2.0 Build 44 と完全一致）＋スティック／カメラ基準移動の純関数
   src/minimap.js        右上のレーダー
   src/audio.js          効果音＆BGMの合成（Web Audio API）
   src/stages.js         ステージ台帳（City＋Coming Soon）
   src/i18n.js           14言語の文字列とDOM適用
   src/main.js           UI配線・入力・設定の保存・モーダル・ゲームループ
 test/core.test.js       既存ルールのユニットテスト（26本）
+test/build11.test.js    Build 11のユニットテスト（カメラ数値が ICE WOLF と一致・スティックの遊び・カメラ基準移動・右55%/左45%）
 test/build10.test.js    Build 10のユニットテスト（過半数・4人2vs2・行動目撃型発覚・スパイの運搬/戻し・全5ステージCPU・全14言語）
 test/build2.test.js     Build 2のユニットテスト（14本：茂み5秒・捜索・ステージ・音・言語）
 test/build9.test.js     Build 9のユニットテスト（パトカー横断・ポップ3Dロゴ・タグライン・約2.2秒・出荷準備）
@@ -406,6 +441,7 @@ test/build5.test.js     Build 5のユニットテスト（音の復帰・タグ�
 test/build4.test.js     Build 4のユニットテスト（人数・お宝数・移動・救出・アラート・スパイルール・文言・ワークフロー）
 test/build3.test.js     Build 3のユニットテスト（呼び名・拘束→寝返り・牢屋/HUD・アイコン・ワークフロー）
 tools/serve.mjs         依存なし静的サーバー
+tools/cmp-icewolf.mjs   Build 11 のカメラ・操作が ICE WOLF と同じかを実ブラウザで実測（縦横・感度・可動域・壁際・比較スクショ）
 tools/b10-e2e.mjs       Build 10 の実ブラウザ検証＋代表スクショ（カメラ・ボタン・過半数・発覚バナー・台座・全5ステージ）
 tools/shot.mjs          ヘッドレスChromiumでスクリーンショット撮影（タイトル・街・キャラ・隠れ・捜索）
 tools/interaction-test.mjs  ブラウザ操作の自動確認（モーダル・設定・隠れ・捜索・言語・リザルト・Build 7 の見た目）
@@ -430,7 +466,11 @@ docs/ios-testflight-build2.yml  Build 2 のワークフロー（履歴）
 
 ## テスト結果
 
-`npm test` → **191 / 191 pass**（Build 10 の `test/build10.test.js` を含む）
+`npm test` → **198 / 198 pass**（Build 11 の `test/build11.test.js` を含む）
+Build 11 のカメラ比較 `node tools/cmp-icewolf.mjs` → **all camera/control checks passed**
+（FOV 76/72・距離 13m・カメラ高さ 8.61m（横）/10.17m（縦）・見下ろし 0.64rad・注視点 0.75m・
+右ドラッグ 100px で 0.62rad・可動域 0.28〜0.95rad・左半分では回らない・2px では動かない・
+カメラ基準移動・壁際でも注視点から 8.15m を確保して 7.51m の高さから見る）
 Build 10 の実ブラウザ `node tools/b10-e2e.mjs` → **B10 E2E OK**
 （Build 10 表記・スタッド床・3頭身キャラ・三人称カメラ（6.2m以上・右ドラッグ回転・会場内）・
 近接コンテキストボタン（茂みで「かくれる」／何もなければ引っ込む）・5個中3個で泥棒勝ち・
@@ -491,12 +531,20 @@ CPU 8人の通し対戦（12シードで両陣営の勝ちが発生）・再現�
 ![お宝を運ぶ泥棒（背中が光る）](docs/screenshots/dorokei-chars-back.jpg)
 ![捜索の波紋](docs/screenshots/dorokei-search.jpg)
 ![プレイ画面](docs/screenshots/dorokei-play.jpg)
+![Build 11 チェイスカメラ（横）](docs/screenshots/b11-chase-landscape.jpg)
+![Build 11 チェイスカメラ（縦）](docs/screenshots/b11-chase-portrait.jpg)
+![Build 11 壁際（上へ抜けて見越す）](docs/screenshots/b11-wall.jpg)
+![ICE WOLF と DOROKEI の比較](docs/screenshots/b11-compare-icewolf.jpg)
 
 - `docs/screenshots/dorokei-title.jpg` … ステージ選択・設定・あそびかたを備えた新タイトル
 - `docs/screenshots/dorokei-chars.jpg` … 警官（紺の制服・制帽・金バッジ・パトランプ）と泥棒（ボーダー・目出し・赤ニット帽）
 - `docs/screenshots/dorokei-chars-back.jpg` … お宝を運ぶ泥棒の背中（宝箱が光る）
 - `docs/screenshots/dorokei-search.jpg` … 「🔍 捜索」の波紋と確保
 - `docs/screenshots/dorokei-play.jpg` … 150m×150mの街全体・HUD・レーダー
+- `docs/screenshots/b11-chase-landscape.jpg` … Build 11 のチェイスカメラ（1280×588・ICE WOLF と同じ距離13m/角度0.64rad/FOV72）
+- `docs/screenshots/b11-chase-portrait.jpg` … 同・縦持ち 390×844（距離15.6m・FOV76）
+- `docs/screenshots/b11-wall.jpg` … 建物を背にしたとき（寄らずに上へ抜けて見越す）
+- `docs/screenshots/b11-compare-icewolf.jpg` … 上から ICE WOLF ／ DOROKEI Build 10 ／ Build 11 の順
 - アプリアイコン：`assets/appicon-1024.png`（Build 8 の文字ロゴ版は `downloads/dorokei-icon-text3.png` から生成）
 
 Build 9 のスクリーンショット（`downloads/`）:
@@ -520,7 +568,7 @@ Build 8 のスクリーンショット（`downloads/`）:
 |---|---|
 | Bundle ID | `jp.signlink.Dorokei` |
 | アプリ名 | `DOROKEI` |
-| バージョン | `1.0.0`（**Build 9**） |
+| バージョン | `1.0.0`（**Build 11**） |
 | 対応 | iOS 15.0 以上 / iPhone・iPad / 縦横対応 / ステータスバー非表示 |
 | 暗号化 | `ITSAppUsesNonExemptEncryption = false`（輸出コンプライアンスの質問をスキップ） |
 

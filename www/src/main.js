@@ -1,4 +1,4 @@
-// DOROKEI — UI / ゲームループ（Build 10）
+// DOROKEI — UI / ゲームループ（Build 11）
 // 音（Web Audio）・言語・ステージ選択・設定／あそびかた／プライバシーのモーダル、
 // スタッド街と三人称オービットカメラ、近接コンテキストボタン、
 // 過半数ルールと行動目撃型スパイの発覚バナー、牢屋・拘束中の俯瞰カメラをまとめて面倒みる。
@@ -17,6 +17,7 @@ import {
 } from './stages.js';
 import * as iap from './iap.js';
 import { LANGS, DEFAULT_LANG, t, applyI18n } from './i18n.js';
+import { CONTROLS, MOVE_SIDE, stickToMove, cameraRelativeMove } from './camera.js';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('scene');
@@ -986,13 +987,28 @@ window.addEventListener('keyup', (e) => {
 
 let stickPointer = null;
 let stickVec = { x: 0, z: 0 };
-const STICK_MAX = 44;
+// Build 11: スティックの遊び・倒し幅は ICE WOLF と同じ（camera.js の CONTROLS）
+const STICK_MAX = CONTROLS.stickRadius;
 const PAN_SPEED = 34; // 牢屋ビューのパン速度（m/秒）
 
 /** 牢屋・拘束中はキャラを動かさず、スティックで俯瞰カメラだけを動かす */
 function cameraOnlyMode() {
   const p = game?.player;
   return !!p && (p.state === 'jailed' || p.state === 'detained');
+}
+
+/**
+ * Build 11: 画面の移動量（右が +x、下が +z）を、カメラ基準の世界方向にして渡す。
+ * 「画面の上」はいつでも画面の奥へ歩く（ICE WOLF と同じ操作感）。
+ */
+function applyPlayerMove(mx, mz) {
+  if (cameraOnlyMode()) return;
+  if (!mx && !mz) {
+    game?.setPlayerMove(0, 0);
+    return;
+  }
+  const w = cameraRelativeMove(mx, mz, world.camYaw);
+  game?.setPlayerMove(w.x, w.z);
 }
 
 function stickMove(e) {
@@ -1007,14 +1023,15 @@ function stickMove(e) {
     dy = (dy / len) * STICK_MAX;
   }
   ui.knob.style.transform = `translate(${dx}px, ${dy}px)`;
-  stickVec = { x: dx / STICK_MAX, z: dy / STICK_MAX };
-  if (!cameraOnlyMode()) game?.setPlayerMove(stickVec.x, stickVec.z);
+  const m = stickToMove(dx, dy, STICK_MAX);
+  stickVec = { x: m.x, z: m.y };
+  applyPlayerMove(m.x, m.y);
 }
 function stickReset() {
   stickPointer = null;
   stickVec = { x: 0, z: 0 };
   ui.knob.style.transform = 'translate(0px, 0px)';
-  if (!cameraOnlyMode()) game?.setPlayerMove(0, 0);
+  applyPlayerMove(0, 0);
 }
 ui.stick.addEventListener('pointerdown', (e) => {
   audio.unlock();
@@ -1028,22 +1045,22 @@ ui.stick.addEventListener('pointermove', (e) => {
 ui.stick.addEventListener('pointerup', stickReset);
 ui.stick.addEventListener('pointercancel', stickReset);
 
-// ---- Build 10: 右ドラッグで三人称カメラを回す --------------------------
-// スティック操作では画面のどこをドラッグしてもカメラ、
-// 画面タッチ操作では右側40%だけがカメラ（左・中央は移動）。
+// ---- Build 11: 右ドラッグで三人称カメラを回す（ICE WOLF と同じ）----------
+// 画面の右 55% が見回し、左 45% が移動。固定スティックでも左半分の空振りは
+// 何もしない（ICE WOLF と同じ手触り）。3px 以上動いてから回り始める。
 let camPointer = null;
 let camLast = { x: 0, y: 0 };
+let camMoved = 0;
 window.addEventListener(
   'pointerdown',
   (e) => {
     if (mode !== 'playing' || paused) return;
     if (isControlTarget(e.target)) return;
-    if (settings.controlMode === 'touch') {
-      if (touchPointer !== null) return;
-      if (e.clientX < window.innerWidth * 0.6) return;
-    }
+    if (e.clientX < window.innerWidth * MOVE_SIDE) return;
+    if (camPointer !== null) return;
     camPointer = e.pointerId;
     camLast = { x: e.clientX, y: e.clientY };
+    camMoved = 0;
   },
   { passive: true },
 );
@@ -1054,6 +1071,8 @@ window.addEventListener(
     const dx = e.clientX - camLast.x;
     const dy = e.clientY - camLast.y;
     camLast = { x: e.clientX, y: e.clientY };
+    camMoved += Math.abs(dx) + Math.abs(dy);
+    if (camMoved < CONTROLS.lookSlop) return;
     world.orbit(dx, dy);
   },
   { passive: true },
@@ -1064,13 +1083,11 @@ const camRelease = (e) => {
 window.addEventListener('pointerup', camRelease, { passive: true });
 window.addEventListener('pointercancel', camRelease, { passive: true });
 
-// ---- Build 8: 操作方法（画面タッチ／固定スティック） ----------------------
-// 「画面タッチ」では、ゲーム画面の好きな場所を押して、その場所を基準に
-// ドラッグした方向へ移動する。押した場所には浮動スティックが出る。
+// ---- Build 8/11: 操作方法（画面タッチ／固定スティック） ------------------
+// 「画面タッチ」では、画面の左 45% を押して、その場所を基準にドラッグした
+// 方向へ移動する（ICE WOLF と同じ浮動スティック）。押した場所にスティックが出る。
 let touchPointer = null;
 let touchVec = { x: 0, z: 0 };
-const TOUCH_DEAD = 7; // 指のブレを無視する（px）
-const TOUCH_MAX = 62; // この距離で最大速度
 
 function touchIndicator(show, anchorX = 0, anchorY = 0, kx = 0, ky = 0) {
   if (!ui.touchPad) return;
@@ -1078,7 +1095,7 @@ function touchIndicator(show, anchorX = 0, anchorY = 0, kx = 0, ky = 0) {
   if (!show) return;
   ui.touchPad.style.left = `${anchorX}px`;
   ui.touchPad.style.top = `${anchorY}px`;
-  ui.touchKnob.style.transform = `translate(${kx * 36}px, ${ky * 36}px)`;
+  ui.touchKnob.style.transform = `translate(${kx * STICK_MAX}px, ${ky * STICK_MAX}px)`;
 }
 
 function resetTouch() {
@@ -1100,21 +1117,13 @@ function isControlTarget(el) {
 
 function touchDrag(e) {
   if (e.pointerId !== touchPointer) return;
-  let dx = e.clientX - touchAnchor.x;
-  let dy = e.clientY - touchAnchor.y;
-  const len = Math.hypot(dx, dy);
-  if (len < TOUCH_DEAD) {
-    touchVec = { x: 0, z: 0 };
-    touchIndicator(true, touchAnchor.x, touchAnchor.y, 0, 0);
-    if (!cameraOnlyMode()) game?.setPlayerMove(0, 0);
-    return;
-  }
-  const k = Math.min(1, (len - TOUCH_DEAD) / (TOUCH_MAX - TOUCH_DEAD));
-  const ux = dx / len;
-  const uy = dy / len;
-  touchVec = { x: ux * k, z: uy * k };
-  touchIndicator(true, touchAnchor.x, touchAnchor.y, ux * k, uy * k);
-  if (!cameraOnlyMode()) game?.setPlayerMove(touchVec.x, touchVec.z);
+  const dx = e.clientX - touchAnchor.x;
+  const dy = e.clientY - touchAnchor.y;
+  // ICE WOLF と同じ 48px 半径・16% の遊び・立ち上がり付き
+  const m = stickToMove(dx, dy, STICK_MAX);
+  touchVec = { x: m.x, z: m.y };
+  touchIndicator(true, touchAnchor.x, touchAnchor.y, m.nx, m.ny);
+  applyPlayerMove(m.x, m.y);
 }
 
 let touchAnchor = { x: 0, y: 0 };
@@ -1125,8 +1134,8 @@ document.addEventListener(
     if (settings.controlMode !== 'touch') return;
     if (mode !== 'playing' || paused) return;
     if (isControlTarget(e.target)) return;
-    // Build 10: 画面の右側40%はカメラ回転に譲る（左・中央が移動ドラッグ）
-    if (e.clientX > window.innerWidth * 0.6) return;
+    // Build 11: 画面の右 55% はカメラ回転に譲る（左 45% が移動ドラッグ）
+    if (e.clientX > window.innerWidth * MOVE_SIDE) return;
     audio.unlock();
     touchPointer = e.pointerId;
     touchAnchor = { x: e.clientX, y: e.clientY };
@@ -1455,7 +1464,7 @@ function frame(now) {
         const sz = stickVec.z + touchVec.z + k.z;
         if (sx || sz) world.panLookBy(sx * PAN_SPEED * dt, sz * PAN_SPEED * dt);
       } else if (stickPointer === null && touchPointer === null) {
-        game.setPlayerMove(k.x, k.z);
+        applyPlayerMove(k.x, k.z);
       }
       game.step(dt);
     }

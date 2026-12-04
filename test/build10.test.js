@@ -371,11 +371,10 @@ test('あそびかたは全14言語で新しい勝利条件・スパイ仕様を
   assert.match(html, /Build 10/);
 });
 
-test('ビルド番号は10（TestFlight 発火はしていない）', () => {
-  const pbx = read('ios/App/App.xcodeproj/project.pbxproj');
-  const versions = [...pbx.matchAll(/CURRENT_PROJECT_VERSION = (\d+);/g)].map((m) => Number(m[1]));
-  assert.deepEqual(versions, [10, 10]);
-  assert.match(read('www/index.html'), /1\.0\.0 · Build 10/);
+test('Build 10 の仕様がテストに入っている（ビルド番号は build11 側で確認）', () => {
   const pkg = JSON.parse(read('package.json'));
   assert.match(pkg.scripts.test, /test\/build10\.test\.js/);
+  const pbx = read('ios/App/App.xcodeproj/project.pbxproj');
+  const versions = [...pbx.matchAll(/CURRENT_PROJECT_VERSION = (\d+);/g)].map((m) => Number(m[1]));
+  assert.ok(versions.every((v) => v >= 10), `ビルド番号が 10 未満に戻っている (${versions})`);
 });

@@ -164,18 +164,34 @@ check(out.p0.role === 'thief', '泥棒で始まらない');
 check(out.p0.duration === 180, '選んだ制限時間がゲームに反映されない');
 check(/^3:00|2:5\d/.test(out.p0.timer), `タイマー表示がおかしい (${out.p0.timer})`);
 
-// ---- キーボード移動 -------------------------------------------------------
+// ---- キーボード移動（Build 11: 画面の上＝カメラの奥）-----------------------
+const camBefore = await page.evaluate(() => window.__dorokei.world.camYaw);
 await page.keyboard.down('ArrowUp');
 // ヘッドレスは rAF が絞られることがあるので、実際に動くまで待つ（最大6秒）
 await page
-  .waitForFunction((z0) => window.__dorokei.game.player.z < z0 - 0.3, out.p0.z, { timeout: 6000 })
+  .waitForFunction(
+    ({ x0, z0 }) => {
+      const p = window.__dorokei.game.player;
+      return Math.hypot(p.x - x0, p.z - z0) > 0.5;
+    },
+    { x0: out.p0.x, z0: out.p0.z },
+    { timeout: 6000 },
+  )
   .catch(() => {});
 await page.keyboard.up('ArrowUp');
 out.p1 = await page.evaluate(() => {
   const p = window.__dorokei.game.player;
   return { x: +p.x.toFixed(2), z: +p.z.toFixed(2) };
 });
-check(out.p1.z < out.p0.z - 0.1 && Math.abs(out.p1.x - out.p0.x) < 0.3, 'キーボードで動かない');
+// カメラの奥（カメラからキャラへの向き）へ歩いているか
+const fwd = { x: -Math.sin(camBefore), z: -Math.cos(camBefore) };
+const dx = out.p1.x - out.p0.x;
+const dz = out.p1.z - out.p0.z;
+const len = Math.hypot(dx, dz);
+const dot = len > 0.1 ? (dx * fwd.x + dz * fwd.z) / len : 0;
+out.keyMove = { camYaw: +camBefore.toFixed(2), dx: +dx.toFixed(2), dz: +dz.toFixed(2), dot: +dot.toFixed(2) };
+check(len > 0.3, `キーボードで動かない (${len.toFixed(2)}m)`);
+check(dot > 0.95, `キーボードの「上」が画面の奥になっていない (dot=${dot.toFixed(2)})`);
 
 // ---- 視点切替 -------------------------------------------------------------
 await page.keyboard.press('KeyV');

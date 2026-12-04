@@ -549,13 +549,16 @@ test('操作方法：設定と ☰ メニューの両方から切り替え、loc
   assert.ok(existsSync(new URL('../tools/b8-controls.mjs', import.meta.url)), 'ヘッドレス検証スクリプトがある');
 });
 
-test('画面タッチ：ゲーム画面の好きな場所のドラッグで動き、ボタン類では反応しない', () => {
+test('画面タッチ：ゲーム画面の左側のドラッグで動き、ボタン類では反応しない', () => {
   const main = read('www/src/main.js');
   // 押した場所を基準に、ドラッグの向きと量で移動量を決める
   assert.ok(main.includes('touchAnchor = { x: e.clientX, y: e.clientY }'));
-  assert.ok(main.includes('const TOUCH_DEAD'));
-  assert.ok(main.includes('const TOUCH_MAX'));
-  assert.ok(/game\?\.setPlayerMove\(touchVec\.x, touchVec\.z\)/.test(main));
+  // Build 11: 遊び・倒し幅は ICE WOLF と同じ共通の値（camera.js）を使う
+  const camera = read('www/src/camera.js');
+  assert.ok(camera.includes('deadZone: 0.16'));
+  assert.ok(camera.includes('stickRadius: 48'));
+  assert.ok(main.includes('stickToMove(dx, dy, STICK_MAX)'), 'スティックの遊び・立ち上がりを共通化');
+  assert.ok(/applyPlayerMove\(m\.x, m\.y\)/.test(main), 'カメラ基準の移動へ渡す');
   // 行動ボタン・HUD・モーダルの上では移動を始めない
   assert.ok(main.includes('function isControlTarget'));
   assert.ok(main.includes("'button, a, select, option, input, textarea"));
