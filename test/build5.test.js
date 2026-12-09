@@ -264,24 +264,22 @@ test('メインループが音の見張り（audio.tick）と復帰イベント�
 });
 
 // ---- 2. 頭上の識別タグ（YOU / A〜J）を読みやすい大きさに ------------------
-test('頭上タグは Build 4 より大きく、縁取り＋影で読める（プレイは邪魔しない高さ）', () => {
+test('頭上タグは読める大きさで、縁取り＋影で読める（プレイは邪魔しない高さ）', () => {
   const js = read('www/src/render.js');
-  const m = /tag\.scale\.set\(a\.isPlayer \? ([\d.]+) : ([\d.]+), a\.isPlayer \? ([\d.]+) : ([\d.]+)/.exec(
-    js,
-  );
-  assert.ok(m, 'タグの大きさ指定が見つからない');
-  const [playerW, mateW, playerH, mateH] = m.slice(1).map(Number);
-  assert.ok(playerW >= 1.2 && playerH >= 0.6, `自分のタグが小さい (${playerW}x${playerH})`);
-  assert.ok(mateW >= 0.8 && mateH >= 0.4, `仲間のタグが小さい (${mateW}x${mateH})`);
+  // Build 12: 大きさは TAG_WORLD（ワールドのメートル）で持つ
+  const m = /export const TAG_WORLD = \{ you: \[([\d.]+), ([\d.]+), ([\d.]+)\], npc: \[([\d.]+), ([\d.]+), ([\d.]+)\] \}/.exec(js);
+  assert.ok(m, 'TAG_WORLD が見つからない');
+  const [playerW, playerH, playerY, mateW, mateH, mateY] = m.slice(1).map(Number);
+  assert.ok(playerW >= 1.0 && playerH >= 0.5, `自分のタグが小さい (${playerW}x${playerH})`);
+  assert.ok(mateW >= 0.66 && mateH >= 0.33, `仲間のタグが小さい (${mateW}x${mateH})`);
   assert.ok(playerH <= 0.9 && mateH <= 0.6, '大きすぎて視界を塞ぐ');
+  assert.ok(playerY > 1.7 && mateY > 1.7, '頭（1.6m）に重なっている');
   // 縁取り（strokeText 相当の stroke）と影で、明るい道路でも読める
   assert.match(js, /g\.strokeStyle = 'rgba\(255,255,255/);
   assert.match(js, /g\.shadowColor/);
   assert.match(js, /c\.width = 320/);
-  // 頭上に出す位置は頭（1.67m）より上
-  const pos = /tag\.position\.set\(0, a\.isPlayer \? ([\d.]+) : ([\d.]+), 0\)/.exec(js);
-  assert.ok(pos, 'タグの高さ指定がない');
-  assert.ok(Number(pos[1]) > 2.1 && Number(pos[2]) > 2.0, '頭に重なっている');
+  // 頭上に出す位置は頭（1.6m）より上（タグは CHAR_SCALE の逆数でローカル値に戻す）
+  assert.match(js, /tag\.position\.set\(0, tagSize\[2\] \/ CHAR_SCALE, 0\)/);
 });
 
 // ---- 3. 人狼警察が解錠で救出した泥棒が、その場で震えて固まらない ----------

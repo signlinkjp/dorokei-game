@@ -137,10 +137,13 @@ test('夜の街：歩道橋のデッキは高さ2.6m、下の道路は高さ0（
   assert.equal(under.y, deck.y);
   const road = heightAt(g.map, 20, 0); // デッキの外の道路
   assert.equal(road.y, 0);
-  // スロープは途中の高さ
-  const ramp = heightAt(g.map, 0, -41);
+  // スロープは途中の高さ（Build 12: スロープは x=-4.4 の西側へ移動・z=-40 → -28）
+  const ramp = heightAt(g.map, -4.4, -34);
   assert.equal(ramp.kind, 'ramp');
   assert.ok(ramp.y > 0.5 && ramp.y < 2.6, `ramp y=${ramp.y}`);
+  // Build 12: 大通りの東側（x=2）はスロープの無い素通りレーン
+  const lane = heightAt(g.map, 2, -35);
+  assert.equal(lane.kind, 'ground');
   assert.equal(supportedAt(g.map, 0, 0, 1), true);
   assert.equal(supportedAt(g.map, 20, 0, 1), false);
 });
@@ -178,20 +181,21 @@ test('歩道橋のスロープを歩いて上がると level 1 になり、デ�
   const g = new Game({ stage: 'night', seed: 4, cfg: { arrestRange: 0 } });
   const a = g.player;
   parkAll(g);
-  a.x = 0;
-  a.z = -50;
+  // Build 12: スロープは x=-4.4（z=-40 → -28）
+  a.x = -4.4;
+  a.z = -44;
   a.y = 0;
   a.level = 0;
   a.vx = 0;
   a.vz = 0;
-  // 坂の入口（z=-48）から南へ上る
+  // 坂の入口（z=-40）から南へ上る
   for (let i = 0; i < 150; i++) {
     g.setPlayerMove(0, 1);
     g.step(1 / 60);
   }
   assert.equal(a.level, 1, `level=${a.level} y=${a.y}`);
   assert.ok(a.y > 2, `y=${a.y}`);
-  assert.ok(a.z > -35.2, `z=${a.z}`);
+  assert.ok(a.z > -29.2, `z=${a.z}`);
   // デッキの上を進める
   for (let i = 0; i < 60; i++) {
     g.setPlayerMove(0, 1);

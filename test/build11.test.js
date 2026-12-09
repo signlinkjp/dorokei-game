@@ -37,13 +37,30 @@ const ICE_WOLF = {
   lift: 2.2,
 };
 
-test('カメラの数値が ICE WOLF Build 44 と完全に同じ', () => {
+// Build 12（12-09）でトモアキさんから「キャラを小さく・空間を広く」の指示があり、
+// 距離・見下ろし角・注視点の3つだけを DOROKEI 側で調整した。
+// それ以外（感度・可動域・壁際・先行・追従）は ICE WOLF と完全に同じまま。
+const BUILD12_DELTAS = {
+  distance: 14, // 13 → 14（空間を広く見せる）
+  minDistance: 6.8, // 6.2 → 6.8（壁際でも同じ比率を保つ）
+  pitch: 0.66, // 0.64 → 0.66
+  lookHeight: 0.9, // 0.85 → 0.9（小さくなった体の胸の高さ）
+};
+
+test('カメラの数値は Build 12 の3点だけ ICE WOLF と違い、他は完全に同じ', () => {
   for (const [k, v] of Object.entries(ICE_WOLF)) {
-    assert.equal(CAMERA[k], v, `${k} が ICE WOLF と違う (${CAMERA[k]} ≠ ${v})`);
+    const want = k in BUILD12_DELTAS ? BUILD12_DELTAS[k] : v;
+    assert.equal(CAMERA[k], want, `${k} が想定と違う (${CAMERA[k]} ≠ ${want})`);
   }
   // ICE WOLF の config に無い値が増えていないこと（増やすなら向こうにも足す）
   const extra = Object.keys(CAMERA).filter((k) => !(k in ICE_WOLF));
   assert.deepEqual(extra, [], `ICE WOLF に無いカメラ値: ${extra.join(', ')}`);
+  // 感度・可動域・先行・追従は ICE WOLF と同一のまま
+  assert.equal(CAMERA.orbitSensitivity, ICE_WOLF.orbitSensitivity);
+  assert.equal(CAMERA.pitchMin, ICE_WOLF.pitchMin);
+  assert.equal(CAMERA.pitchMax, ICE_WOLF.pitchMax);
+  assert.equal(CAMERA.lead, ICE_WOLF.lead);
+  assert.equal(CAMERA.followRate, ICE_WOLF.followRate);
 });
 
 test('操作の数値（遊び・倒し幅・見回しの遊び）が ICE WOLF と同じ', () => {

@@ -13,9 +13,14 @@ import {
 // Build 11: カメラと操作の数値は ICE WOLF と共通（camera.js のコメント参照）。
 import { CAMERA, FOV, PORTRAIT_PULL, clamp } from './camera.js';
 
-// Build 7: キャラクター本体と頭上の識別タグをそれぞれワンサイズ拡大（トモアキさん指定）。
-// 当たり判定（cfg.radius 0.62）はゲーム側の値なので、見た目だけを大きくしている。
-export const CHAR_SCALE = 1.16;
+// Build 12: キャラを ICE WOLF と同じ見た目サイズまで小さくした（トモアキさん指定 12-09）。
+// Build 7 では 1.16 に拡大していたが、街・歩道橋に対して大きすぎ、窮屈に見えていた。
+// 当たり判定（cfg.radius 0.46）はゲーム側で別に持ち、ここは見た目だけを縮める。
+export const CHAR_SCALE = 0.78;
+
+// 頭上のタグはキャラの縮小に巻き込まず、読める大きさを保つ。
+// 値はワールドのメートル。ローカル値は CHAR_SCALE で割って g に付ける。
+export const TAG_WORLD = { you: [1.04, 0.52, 1.98], npc: [0.7, 0.35, 1.9] };
 
 /** a から b への最短の向き（ラジアン・符号付き）。ICE WOLF と同じ。 */
 function angleDelta(a, b) {
@@ -1543,7 +1548,7 @@ export class World {
           g.add(nut);
         }
         g.position.set(t.x, 0, t.z);
-        g.scale.setScalar(t.s ?? 1);
+        g.scale.setScalar((t.s ?? 1) * 0.8);
         this.scene.add(g);
       }
       return;
@@ -1566,7 +1571,7 @@ export class World {
         trunk.position.y = 0.75;
         g.add(trunk);
         g.position.set(t.x, 0, t.z);
-        g.scale.setScalar(t.s ?? 1);
+        g.scale.setScalar((t.s ?? 1) * 0.8);
         this.scene.add(g);
       }
       return;
@@ -1587,7 +1592,8 @@ export class World {
     const q = new THREE.Quaternion();
     const sz = new THREE.Vector3();
     this.map.trees.forEach((t, i) => {
-      const sc = t.s ?? 1;
+      // Build 12: キャラを小さくした分、木も少し控えめに（通路と視界をふさがない）
+      const sc = (t.s ?? 1) * 0.8;
       sz.set(sc, sc, sc);
       q.identity();
       m.compose(new THREE.Vector3(t.x, 0.9 * sc, t.z), q, sz);
@@ -1692,8 +1698,9 @@ export class World {
       const mat = new THREE.MeshLambertMaterial({ color: bushCol, transparent: true });
       for (let i = 0; i < 4; i++) {
         const a = (i / 4) * Math.PI * 2;
-        const blob = new THREE.Mesh(new THREE.IcosahedronGeometry(b.r * 0.72, 0), mat);
-        blob.position.set(Math.cos(a) * b.r * 0.42, b.r * 0.62, Math.sin(a) * b.r * 0.42);
+        // Build 12: 茂みの見た目を一回り小さく（0.72 → 0.6）。隠れ判定は b.r のまま。
+        const blob = new THREE.Mesh(new THREE.IcosahedronGeometry(b.r * 0.6, 0), mat);
+        blob.position.set(Math.cos(a) * b.r * 0.4, b.r * 0.52, Math.sin(a) * b.r * 0.4);
         blob.scale.y = 0.8;
         g.add(blob);
       }
@@ -1777,12 +1784,12 @@ export class World {
       if (p.kind === 'lamp') {
         // 夜の街灯（光の玉＋光暈）
         const pole = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.14, 0.2, p.h, 8),
+          new THREE.CylinderGeometry(0.1, 0.14, p.h, 8),
           new THREE.MeshLambertMaterial({ color: 0x3c465c }),
         );
         pole.position.set(p.x, p.h / 2, p.z);
         const bulb = new THREE.Mesh(
-          new THREE.SphereGeometry(0.42, 10, 8),
+          new THREE.SphereGeometry(0.32, 10, 8),
           new THREE.MeshBasicMaterial({ color: 0xffe9a0 }),
         );
         bulb.position.set(p.x, p.h + 0.2, p.z);
@@ -1794,10 +1801,31 @@ export class World {
             opacity: 0.85,
           }),
         );
-        halo.scale.set(7, 7, 1);
+        halo.scale.set(5.2, 5.2, 1);
         halo.position.set(p.x, p.h + 0.3, p.z);
         this.scene.add(pole, bulb, halo);
         this.lampGlows.push(bulb, halo);
+      } else if (p.kind === 'bridgeSign') {
+        // Build 12: 歩道橋の昇り口サイン（暗い夜でも「ここから上がれる」と分かる）
+        const post = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.09, 0.12, p.h ?? 3.2, 6),
+          new THREE.MeshLambertMaterial({ color: 0x2f3850 }),
+        );
+        post.position.set(p.x, (p.h ?? 3.2) / 2, p.z);
+        const board = new THREE.Sprite(makeLabel('▲ BRIDGE', '#2b2340', 'rgba(255,224,102,0.96)', 62));
+        board.scale.set(3.0, 1.5, 1);
+        board.position.set(p.x, (p.h ?? 3.2) + 0.55, p.z);
+        const halo = new THREE.Sprite(
+          new THREE.SpriteMaterial({
+            map: glowTexture('rgba(255,224,102,0.75)', 'rgba(255,200,60,0)'),
+            transparent: true,
+            depthWrite: false,
+            opacity: 0.8,
+          }),
+        );
+        halo.scale.set(5, 5, 1);
+        halo.position.set(p.x, (p.h ?? 3.2) + 0.55, p.z);
+        this.scene.add(post, board, halo);
       } else if (p.kind === 'parasol') {
         const pole = new THREE.Mesh(
           new THREE.CylinderGeometry(0.08, 0.08, 2.6, 6),
@@ -1865,7 +1893,13 @@ export class World {
     const ramps = this.map.ramps || [];
     if (!highs.length && !ramps.length) return;
     const t = this.theme;
-    const slabMat = new THREE.MeshLambertMaterial({ color: t.platform ?? 0xc8d2e0 });
+    // Build 12: 夜の歩道橋は街灯が届かず真っ暗だった。床そのものを少し光らせて
+    // 「ここが渡れる道」と分かるようにする（デッキもスロープも同じ材質）。
+    const slabMat = new THREE.MeshLambertMaterial(
+      t.decor === 'night'
+        ? { color: t.platform ?? 0x9aa6bd, emissive: 0x2f3a5e, emissiveIntensity: 0.9 }
+        : { color: t.platform ?? 0xc8d2e0 },
+    );
     const railColor = t.decor === 'museum' ? 0xd8c48a : 0x9aa7b8;
     const railMat = new THREE.MeshLambertMaterial({ color: railColor });
 
@@ -1885,21 +1919,46 @@ export class World {
           this.scene.add(seam);
         }
       }
-      // 支え柱
-      for (const [dx, dz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
-        for (const f of [0.34, 0.68]) {
-          const px = h.x + dx * (h.w / 2 - 1.4);
-          const pz = h.z + dz * (h.d / 2 - 1.4) * f;
-          const col = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.32, 0.36, h.y - 0.4, 8),
-            railMat,
-          );
-          col.position.set(px, (h.y - 0.4) / 2, pz);
-          this.scene.add(col);
+      // 支え柱（Build 12: 夜の歩道橋は下のピラーが支えるので、二重の柱は描かない）
+      if (h.columns !== false) {
+        for (const [dx, dz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+          for (const f of [0.34, 0.68]) {
+            const px = h.x + dx * (h.w / 2 - 1.4);
+            const pz = h.z + dz * (h.d / 2 - 1.4) * f;
+            const col = new THREE.Mesh(
+              new THREE.CylinderGeometry(0.32, 0.36, h.y - 0.4, 8),
+              railMat,
+            );
+            col.position.set(px, (h.y - 0.4) / 2, pz);
+            this.scene.add(col);
+          }
         }
       }
       for (const seg of railingSegments(h, ramps)) {
         this.buildRailing(seg.x0, seg.z0, seg.x1, seg.z1, h.y, railMat);
+      }
+      // Build 12: 夜の歩道橋の高架下が真っ暗で「通れるのか」分からなかった。
+      // デッキ裏のラインライトと足元の明かりで、下の通り抜けを見せる。
+      if (t.decor === 'night') {
+        const stripMat = new THREE.MeshBasicMaterial({ color: 0xffe4a0 });
+        // デッキの縁に沿ったラインライト（下から見て「通り抜けられる」ことを示す）
+        for (const side of [-1, 1]) {
+          const strip = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.09, h.d - 3), stripMat);
+          strip.position.set(h.x + side * (h.w / 2 - 0.5), h.y - 0.44, h.z);
+          this.scene.add(strip);
+        }
+        // 天井の照明（高架下を歩いても足元が見える）+ 実際の明かり
+        for (let i = 0; i < 6; i++) {
+          const z = h.z - h.d / 2 + 6 + (i * (h.d - 12)) / 5;
+          const panel = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.08, 0.5), stripMat);
+          panel.position.set(h.x, h.y - 0.46, z);
+          this.scene.add(panel);
+        }
+        for (const zf of [-0.62, -0.2, 0.2, 0.62]) {
+          const lamp = new THREE.PointLight(0xffe0b0, 1.1, 30, 2);
+          lamp.position.set(h.x, h.y - 0.35, h.z + (h.d / 2) * zf);
+          this.scene.add(lamp);
+        }
       }
     }
 
@@ -1931,7 +1990,9 @@ export class World {
     const slab = new THREE.Mesh(new THREE.BoxGeometry(along, 0.4, across), slabMat);
     g.add(slab);
     // 側面の手すり（板の上に沿わせる）
+    // Build 12: railSide を指定したスロープは、デッキ側の欄干を外して上り口を開ける
     for (const side of [-1, 1]) {
+      if (r.railSide != null && side !== r.railSide) continue;
       const rail = new THREE.Mesh(new THREE.BoxGeometry(along, 0.12, 0.12), railMat);
       rail.position.set(0, 0.95, side * (across / 2 - 0.15));
       g.add(rail);
@@ -2258,6 +2319,7 @@ export class World {
     g.add(carry);
 
     // ---- 頭上の識別タグ（自分は YOU、仲間は A / B / C …）----
+    // Build 12: 世界サイズは TAG_WORLD、g が CHAR_SCALE で縮むのでローカル値に戻す
     const tagText = a.isPlayer ? 'YOU' : tagLetter(a.name);
     const tag = new THREE.Sprite(
       new THREE.SpriteMaterial({
@@ -2267,8 +2329,9 @@ export class World {
         depthTest: !a.isPlayer,
       }),
     );
-    tag.scale.set(a.isPlayer ? 1.36 : 0.92, a.isPlayer ? 0.68 : 0.46, 1);
-    tag.position.set(0, a.isPlayer ? 2.78 : 2.62, 0);
+    const tagSize = a.isPlayer ? TAG_WORLD.you : TAG_WORLD.npc;
+    tag.scale.set(tagSize[0] / CHAR_SCALE, tagSize[1] / CHAR_SCALE, 1);
+    tag.position.set(0, tagSize[2] / CHAR_SCALE, 0);
     tag.renderOrder = 6;
     g.add(tag);
 
@@ -3003,12 +3066,39 @@ export class World {
       this.camDist,
       Math.hypot(desired.x - pivot.x, desired.y - pivot.y, desired.z - pivot.z),
     );
+    // Build 12: 歩道橋の下（低い天井）では、カメラがデッキの上へ出てしまい、
+    // デッキの床が画面いっぱいに映ってキャラが見えなくなっていた（実機動画 12-09）。
+    // カメラの真上が高所なら、天井の下まで潜らせる（上から見下ろさない）。
+    const ceil = this.ceilingAt(player);
+    if (ceil != null && desired.y > ceil) desired.y = ceil;
     const look = new THREE.Vector3(
       pivot.x + leadX * 0.55,
       pivot.y - 0.1,
       pivot.z + leadZ * 0.55,
     );
     return { focus: pivot, desired, look, follow, overview };
+  }
+
+  /**
+   * Build 12: プレイヤーの真上にある高所（歩道橋のデッキ・2Fの床）の下面の高さ。
+   * プレイヤー自身がその高所の上にいるときは天井ではないので null。
+   *
+   * カメラの位置ではなく「プレイヤーの位置」で判定するのが大事：
+   * カメラがデッキの外（通り過ぎた位置）にあっても、キャラがデッキの下にいれば
+   * デッキ越しに見下ろすことになり、床が視界を塞いでしまう。
+   */
+  ceilingAt(player) {
+    if (!player) return null;
+    if ((player.level || 0) === 1) return null;
+    let best = null;
+    for (const h of this.map.high || []) {
+      if (Math.abs(player.x - h.x) > h.w / 2) continue;
+      if (Math.abs(player.z - h.z) > h.d / 2) continue;
+      if ((player.y || 0) > h.y - 0.6) continue; // もう上に立っている
+      const under = h.y - 0.45;
+      if (best == null || under < best) best = under;
+    }
+    return best;
   }
 
   /** 街全体が画面に収まる俯瞰カメラの高さ（アスペクトごとに一度だけ計算） */

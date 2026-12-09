@@ -202,7 +202,14 @@ test('お宝を拾って脱出ゲートへ運ぶと得点、過半数（3/5）�
   assert.match(g.reason, /過半数/);
 });
 
-test('お宝を運んでいると移動速度が落ちる（Build 4 で 6.8 → 6.2 に再調整）', () => {
+// Build 12（トモアキさん指定 12-09）:
+// 「ドロボーもケーサツと同じ速さに。宝を運んでる最中のみ、ほんの少しだけ遅く。
+//   両キャラの元々の速度を少しだけ上げて」
+test('警察と泥棒は同じ速さで、運搬中だけ「ほんの少し」遅い（Build 12）', () => {
+  assert.equal(CFG.speed.cop, 7.2);
+  assert.equal(CFG.speed.thief, 7.2);
+  assert.equal(CFG.speed.carry, 6.9);
+
   const g = makeGame({ playerRole: 'thief', playerSpy: 'never' });
   const player = g.player;
   park(g, [player]);
@@ -211,7 +218,7 @@ test('お宝を運んでいると移動速度が落ちる（Build 4 で 6.8 → 
   g.setPlayerMove(1, 0);
   g.stepSeconds(1.0, 1 / 60);
   const normal = player.x;
-  assert.ok(normal > 6.5 && normal < 7.2, `通常 ${normal.toFixed(2)}m/s`);
+  assert.ok(normal > 6.7 && normal < 7.3, `通常 ${normal.toFixed(2)}m/s`);
 
   const t = g.treasures[0];
   t.state = 'carried';
@@ -221,8 +228,9 @@ test('お宝を運んでいると移動速度が落ちる（Build 4 で 6.8 → 
   player.z = 30;
   g.stepSeconds(1.0, 1 / 60);
   const carrying = player.x;
-  assert.ok(carrying > 5.9 && carrying < 6.5, `運搬中 ${carrying.toFixed(2)}m/s`);
-  assert.ok(normal - carrying > 0.5, '運搬中ははっきり遅い');
+  assert.ok(carrying > 6.4 && carrying < 7.0, `運搬中 ${carrying.toFixed(2)}m/s`);
+  const gap = normal - carrying;
+  assert.ok(gap > 0.15 && gap < 0.6, `運搬中の減速が「ほんの少し」の範囲外 (${gap.toFixed(2)}m/s)`);
 });
 
 test('時間切れでお宝の過半数を守れていれば警察陣営の勝利（Build 10）', () => {

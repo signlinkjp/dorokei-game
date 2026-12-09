@@ -163,6 +163,7 @@ function onRoad(x, z, pad = 0) {
 
 function seedTrees(opts = {}) {
   const count = opts.count ?? 54;
+  const roadPad = opts.roadPad ?? 2.5;
   const rng = mulberry32(opts.seed ?? 0x0d0e2026);
   const obstacles = opts.obstacles ?? OBSTACLES;
   const bushes = opts.bushes ?? BUSHES;
@@ -178,7 +179,7 @@ function seedTrees(opts = {}) {
   while (trees.length < count && guard++ < 8000) {
     const x = bounds.minX + 4 + rng() * (bounds.maxX - bounds.minX - 8);
     const z = bounds.minZ + 4 + rng() * (bounds.maxZ - bounds.minZ - 8);
-    if (onRoadHere(x, z, 2.5)) continue;
+    if (onRoadHere(x, z, roadPad)) continue;
     if (obstacles.some((o) => rectHas(o, x, z, 3.4))) continue;
     if (walls.some((w) => rectHas(w, x, z, 3.0))) continue;
     if (Math.abs(x - gate.x) < gate.w / 2 + 3 && Math.abs(z - gate.z) < gate.d / 2 + 3) continue;
@@ -265,24 +266,32 @@ export const MAP = Object.freeze({
    昼と同じ街並みを夜にし、中央の大通りに「歩道橋」を架ける。
    歩道橋の上（高さ2.6m）と下（道路）は別の階として扱い、上下の相手は
    つかまえられない。45秒ごとに10秒の停電が起き、街灯と警官の目が鈍る。
+
+   Build 12（トモアキさん指摘 12-09「夜の街はフィールド内の動く動線が難しい」）:
+     - デッキを 68m → 56m に短くし、高架下の暗いトンネルを短くした。
+     - スロープを道路の真ん中から西側へ移し、東側に 7.5m の素通りレーンを残した。
+       （以前は南北に走ると 6m 幅のスロープに必ず乗ってしまい、地上の行き止まり感があった）
+     - スロープの内側（デッキ側）の欄干を外して、上り口がデッキへ開くようにした。
+     - スロープ入口に光る「BRIDGE」看板を立て、暗い中でも昇降口が分かるようにした。
    ------------------------------------------------------------------------- */
 const NIGHT_BRIDGE_HIGH = [
   // デッキ（南北に長い歩道橋。東西の大通り z=0 の上をまたぐ）
-  { x: 0, z: 0, w: 8, d: 68, y: 2.6 },
+  // columns: false = 支え柱はこの下の障害物（ピラー）で描くので二重に描かない
+  { x: 0, z: 0, w: 8, d: 56, y: 2.6, columns: false },
 ];
 const NIGHT_BRIDGE_RAMPS = [
-  // 北側のスロープ（z=-48 の地面から z=-34 のデッキへ上がる）
-  { x: 0, z: -41, w: 6, d: 14, y0: 0, y1: 2.6, axis: 'z', dir: 1 },
-  // 南側のスロープ（z=48 の地面から z=34 のデッキへ上がる）
-  { x: 0, z: 41, w: 6, d: 14, y0: 0, y1: 2.6, axis: 'z', dir: -1 },
+  // 北側のスロープ（z=-40 の地面から z=-28 のデッキへ上がる）。西側に寄せて東の車線を空ける。
+  { x: -4.4, z: -34, w: 4.8, d: 12, y0: 0, y1: 2.6, axis: 'z', dir: 1, railSide: -1 },
+  // 南側のスロープ（z=40 の地面から z=28 のデッキへ上がる）
+  { x: -4.4, z: 34, w: 4.8, d: 12, y0: 0, y1: 2.6, axis: 'z', dir: -1, railSide: -1 },
 ];
 const NIGHT_BRIDGE_PILLARS = [
-  { x: -3.4, z: -20, w: 0.9, d: 0.9, h: 2.6, color: 0x8d95a6, kind: 'pillar', levels: [0] },
-  { x: 3.4, z: -20, w: 0.9, d: 0.9, h: 2.6, color: 0x8d95a6, kind: 'pillar', levels: [0] },
+  { x: -3.4, z: -16, w: 0.9, d: 0.9, h: 2.6, color: 0x8d95a6, kind: 'pillar', levels: [0] },
+  { x: 3.4, z: -16, w: 0.9, d: 0.9, h: 2.6, color: 0x8d95a6, kind: 'pillar', levels: [0] },
   { x: -3.4, z: 0, w: 0.9, d: 0.9, h: 2.6, color: 0x8d95a6, kind: 'pillar', levels: [0] },
   { x: 3.4, z: 0, w: 0.9, d: 0.9, h: 2.6, color: 0x8d95a6, kind: 'pillar', levels: [0] },
-  { x: -3.4, z: 20, w: 0.9, d: 0.9, h: 2.6, color: 0x8d95a6, kind: 'pillar', levels: [0] },
-  { x: 3.4, z: 20, w: 0.9, d: 0.9, h: 2.6, color: 0x8d95a6, kind: 'pillar', levels: [0] },
+  { x: -3.4, z: 16, w: 0.9, d: 0.9, h: 2.6, color: 0x8d95a6, kind: 'pillar', levels: [0] },
+  { x: 3.4, z: 16, w: 0.9, d: 0.9, h: 2.6, color: 0x8d95a6, kind: 'pillar', levels: [0] },
 ];
 
 const NIGHT_SPOTS = TREASURE_SPOTS.map((s) =>
@@ -293,21 +302,31 @@ const NIGHT_SPOTS = TREASURE_SPOTS.map((s) =>
 );
 
 const NIGHT_LAMPS = [
-  { x: -6, z: -30, h: 5.4 },
-  { x: 6, z: -30, h: 5.4 },
-  { x: -6, z: -12, h: 5.4 },
-  { x: 6, z: -12, h: 5.4 },
-  { x: -6, z: 12, h: 5.4 },
-  { x: 6, z: 12, h: 5.4 },
-  { x: -6, z: 30, h: 5.4 },
-  { x: 6, z: 30, h: 5.4 },
-  { x: -30, z: -45, h: 5.0 },
-  { x: 30, z: -45, h: 5.0 },
-  { x: -30, z: 45, h: 5.0 },
-  { x: 30, z: 45, h: 5.0 },
+  // Build 12: 道路の真上にあった街灯を歩道の外へ追い出し、通路をふさがない高さに下げた。
+  { x: -7.8, z: -36, h: 4.8 },
+  { x: 7.8, z: -36, h: 4.8 },
+  { x: -7.8, z: -14, h: 4.8 },
+  { x: 7.8, z: -14, h: 4.8 },
+  { x: -7.8, z: 14, h: 4.8 },
+  { x: 7.8, z: 14, h: 4.8 },
+  { x: -7.8, z: 36, h: 4.8 },
+  { x: 7.8, z: 36, h: 4.8 },
+  { x: -30, z: -45, h: 4.8 },
+  { x: 30, z: -45, h: 4.8 },
+  { x: -30, z: 45, h: 4.8 },
+  { x: 30, z: 45, h: 4.8 },
 ];
 
+/** Build 12: 夜の茂みは少し小さく（見た目も隠れ判定も。大きすぎて通路をふさいでいた） */
+const NIGHT_BUSHES = BUSHES.map((b) => ({ ...b, r: +(b.r * 0.85).toFixed(2) }));
+
 const NIGHT_OBSTACLES = [...OBSTACLES, ...NIGHT_BRIDGE_PILLARS];
+
+/** Build 12: スロープ入口の「BRIDGE」看板（光るので暗い中でも昇り口が分かる） */
+const NIGHT_SIGNS = [
+  { kind: 'bridgeSign', x: -7.7, z: -41.5, dir: 0, h: 3.2 },
+  { kind: 'bridgeSign', x: -7.7, z: 41.5, dir: 0, h: 3.2 },
+];
 
 export const NIGHT = Object.freeze({
   id: 'night',
@@ -324,37 +343,39 @@ export const NIGHT = Object.freeze({
     thief: { x: -22, z: -46, r: 5.5 },
   },
   treasureSpots: NIGHT_SPOTS,
-  bushes: BUSHES,
+  bushes: NIGHT_BUSHES,
   ponds: PONDS,
-  trees: seedTrees({ obstacles: NIGHT_OBSTACLES, spots: NIGHT_SPOTS }),
+  trees: seedTrees({ obstacles: NIGHT_OBSTACLES, spots: NIGHT_SPOTS, count: 44, roadPad: 4.2 }),
   landmarks: CITY_LANDMARKS,
   patrol: CITY_PATROL,
   high: NIGHT_BRIDGE_HIGH,
   ramps: NIGHT_BRIDGE_RAMPS,
   zones: [],
   lasers: [],
-  props: NIGHT_LAMPS.map((l) => ({ kind: 'lamp', ...l })),
+  props: [...NIGHT_LAMPS.map((l) => ({ kind: 'lamp', ...l })), ...NIGHT_SIGNS],
   theme: {
     decor: 'night',
     sky: ['#060b1c', '#0d1734', '#152449', '#1c2f58', '#0b142c'],
-    fog: 0x111d3a,
-    fogNear: 55,
-    fogFar: 165,
-    ground: 0x24513c,
-    road: 0x39445c,
-    curb: 0x54607a,
-    hedge: 0x1c3a2c,
-    ambient: 0x7d90c8,
-    sun: 0xa8bcf0,
-    sunIntensity: 0.55,
-    hemi: 0.45,
-    bodyMul: 0.62,
-    platform: 0x8f9bb2,
+    fog: 0x1a2748,
+    // Build 12: 見通しを少し良くした（55/165 → 72/200）。暗すぎて道が読めない指摘への対応。
+    fogNear: 72,
+    fogFar: 200,
+    ground: 0x2c5a44,
+    road: 0x424d66,
+    curb: 0x5d6a86,
+    hedge: 0x22463a,
+    ambient: 0x94a7dc,
+    sun: 0xb4c6f4,
+    sunIntensity: 0.66,
+    hemi: 0.58,
+    bodyMul: 0.74,
+    platform: 0x9aa6bd,
     water: 0x1a5f86,
   },
   gimmick: {
     // 停電タイム：45秒周期のうち最後の10秒は街灯が消え、警官の視界が狭くなる
-    blackout: { every: 45, duration: 10 },
+    // Build 12: 0.55 → 0.68（急に何も見えなくなるのをやわらげた）
+    blackout: { every: 45, duration: 10, vision: 0.68 },
     siren: true,
   },
 });

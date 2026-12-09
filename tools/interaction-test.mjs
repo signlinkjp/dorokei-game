@@ -928,7 +928,7 @@ out.build6 = await page.evaluate(async () => {
   const noteBack = { hidden: note.classList.contains('hidden'), saved: window.__dorokei.settings.spyHint };
   const rawOn = localStorage.getItem('dorokei.settings.v1') || '';
 
-  // 2) 泥棒に触れていれば1フレームで確保できる（旧1.9mでは届かない 2.2m）
+  // 2) 泥棒に触れていれば1フレームで確保できる（Build 12: 確保距離2.0m。1.9mで届く）
   startGame({ players: 8, playerRole: 'cop', playerSpy: 'never', spyMode: 'none', seed: 12 });
   await wait(320);
   const g2 = window.__dorokei.game;
@@ -938,7 +938,7 @@ out.build6 = await page.evaluate(async () => {
   cop.x = 0;
   cop.z = 0;
   cop.arrestCd = 0;
-  thief.x = 2.2;
+  thief.x = 1.9;
   thief.z = 0;
   thief.path = null;
   const before = g2.stats.arrests;
@@ -993,7 +993,7 @@ check(out.build6.noteOff.hidden === true, '役ヒント OFF でバナーが消�
 check(out.build6.noteOff.saved === false && /"spyHint":false/.test(out.build6.rawOff), '役ヒント OFF が保存されない');
 check(out.build6.noteBack.hidden === false, '役ヒントを ON に戻してもバナーが出ない');
 check(out.build6.noteBack.saved === true && /"spyHint":true/.test(out.build6.rawOn), '役ヒント ON が保存されない');
-check(out.build6.arrest.range >= 2.3, `確保距離が狭い (${out.build6.arrest.range})`);
+check(out.build6.arrest.range >= 1.95, `確保距離が狭い (${out.build6.arrest.range})`);
 check(out.build6.arrest.jailed && out.build6.arrest.gained === 1, '触れているのに確保できない');
 check(Math.abs(out.build6.arrest.cooldown - 2) < 0.01, `確保クールタイムが2秒でない (${out.build6.arrest.cooldown})`);
 check(out.build6.win.phase === 'ended' && out.build6.win.winner === 'cops', 'スパイだけ残っても試合が終わらない');
@@ -1032,7 +1032,8 @@ out.build7 = await page.evaluate(async () => {
 check(out.build7.relocate >= 1, '30秒たってもお宝が移動しない');
 check(!out.build7.noticeHidden && /お宝/.test(out.build7.noticeText), `お宝移動の案内が出ない (${out.build7.noticeText})`);
 check(out.build7.radarW >= 150, `レーダーが小さい (${out.build7.radarW}px)`);
-check(out.build7.charScale >= 1.12, `キャラが拡大されていない (${out.build7.charScale})`);
+// Build 12: キャラは ICE WOLF 級まで縮小（1.16 → 0.78）
+check(out.build7.charScale > 0.7 && out.build7.charScale <= 0.85, `キャラの大きさが想定外 (${out.build7.charScale})`);
 check(out.build7.tagScale && out.build7.tagScale[0] >= 0.9, `頭上タグが拡大されていない (${JSON.stringify(out.build7.tagScale)})`);
 check(out.build7.rescueCooldown === 3, `救出クールダウンが3秒でない (${out.build7.rescueCooldown})`);
 await page.evaluate(() => window.__dorokei.freeze(false));

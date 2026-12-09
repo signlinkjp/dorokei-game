@@ -53,8 +53,8 @@ await page.goto(`${base}?splash=0&pro=1`, { waitUntil: 'load' });
 await page.waitForTimeout(1400);
 
 check(
-  (await page.evaluate(() => document.querySelector('.version')?.textContent || '')).match(/Build (1[01])/),
-  'タイトルが Build 10/11 表記',
+  (await page.evaluate(() => document.querySelector('.version')?.textContent || '')).match(/Build (1[012])/),
+  'タイトルが Build 10〜12 表記',
 );
 check(await page.evaluate(() => !!document.getElementById('spyBanner')), 'スパイ発覚バナーがある');
 check(await page.evaluate(() => !!document.getElementById('rulePick')), 'お宝の勝ち条件の設定がある');
@@ -114,7 +114,8 @@ const play = await page.evaluate(() => {
 check(play.role === 'thief', '泥棒で開始');
 check(play.required === 3 && play.loot === 5, `8人戦は5個中3個で泥棒勝ち (${play.required}/${play.loot})`);
 check(play.camDist >= 6.2, `カメラが6.2m以上離れている (${play.camDist}m)`);
-check(play.charScale >= 1.1, 'キャラがブロックトイのスケール');
+// Build 12: キャラは ICE WOLF 級まで縮小（0.78）
+check(play.charScale > 0.7 && play.charScale <= 0.85, `キャラがブロックトイのスケール (${play.charScale})`);
 check(play.studs, 'スタッド床のテクスチャがある');
 await page.evaluate(() => window.__dorokei.world.render());
 await page.screenshot({ path: path.join(OUT_DIR, '02-play-third-person.png'), animations: 'disabled', timeout: 60000 });

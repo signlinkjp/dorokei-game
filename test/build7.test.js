@@ -83,25 +83,25 @@ test('レーダー: 表示サイズを 152 → 176px に拡大した（縮小さ
 });
 
 // ---- 2. キャラと頭上タグの拡大 -------------------------------------------
-test('キャラクター: 見た目の拡大率（CHAR_SCALE）を上げ、当たり判定は変えていない', () => {
+// Build 12（12-09）でトモアキさんから「キャラを小さく・空間を広く」の指示があり、
+// Build 7 で 1.16 に拡大した CHAR_SCALE を 0.78 に戻し、当たり判定も一緒に見直した。
+test('キャラクター: Build 12 の見た目倍率（CHAR_SCALE 0.78）と当たり判定（0.46）', () => {
   const js = read('www/src/render.js');
-  const m = /const CHAR_SCALE = ([\d.]+);/.exec(js);
+  const m = /export const CHAR_SCALE = ([\d.]+);/.exec(js);
   assert.ok(m, 'CHAR_SCALE がない');
-  assert.ok(Number(m[1]) >= 1.12, `キャラの拡大率が小さい (${m[1]})`);
+  assert.ok(Number(m[1]) <= 0.82, `キャラがまだ大きい (${m[1]})`);
   assert.match(js, /g\.scale\.setScalar\(\(jailed \? 0\.92 : 1\) \* CHAR_SCALE\)/);
-  assert.match(js, /export const CHAR_SCALE = 1\.16;/);
-  // 当たり判定・確保距離はゲーム側の値のまま（見た目だけ拡大）
-  assert.equal(CFG.radius, 0.62);
-  assert.equal(CFG.arrestRange, 2.35);
+  assert.equal(CFG.radius, 0.46);
+  assert.equal(CFG.arrestRange, 2.0);
 });
 
-test('頭上タグ: YOU / A / B … を Build 5 よりさらに大きくした', () => {
+test('頭上タグ: キャラの縮小に巻き込まれず、読める大きさを保つ', () => {
   const js = read('www/src/render.js');
-  const m = /tag\.scale\.set\(a\.isPlayer \? ([\d.]+) : ([\d.]+), a\.isPlayer \? ([\d.]+) : ([\d.]+)/.exec(js);
-  assert.ok(m, 'タグの大きさ指定が見つからない');
-  const [pw, mw, ph, mh] = m.slice(1).map(Number);
-  assert.ok(pw > 1.26 && ph > 0.63, `自分のタグが Build 5 より大きくない (${pw}x${ph})`);
-  assert.ok(mw > 0.84 && mh > 0.42, `仲間のタグが Build 5 より大きくない (${mw}x${mh})`);
+  const m = /export const TAG_WORLD = \{ you: \[([\d.]+), ([\d.]+), [\d.]+\], npc: \[([\d.]+), ([\d.]+), [\d.]+\] \}/.exec(js);
+  assert.ok(m, 'TAG_WORLD が見つからない');
+  const [pw, ph, mw, mh] = m.slice(1).map(Number);
+  assert.ok(pw >= 1.0 && ph >= 0.5, `自分のタグが小さい (${pw}x${ph})`);
+  assert.ok(mw >= 0.66 && mh >= 0.33, `仲間のタグが小さい (${mw}x${mh})`);
   assert.ok(ph <= 0.9 && mh <= 0.6, '大きすぎて視界を塞ぐ');
 });
 

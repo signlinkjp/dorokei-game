@@ -26,7 +26,40 @@ export const SFX_NAMES = Object.freeze([
   'whistle',
   'win',
   'lose',
+  // Build 12: 効果音ラボの音源・セリフから追加
+  'timeup',
+  'stealVoice',
+  'jailVoice',
+  'decide',
+  'cancel',
+  // Build 8 から使っているが一覧に無かったもの（Build 12 で追記）
+  'alarm',
+  'plane',
+  'blackout',
 ]);
+
+/**
+ * Build 12: 効果音ラボ（SE・セリフ）の音源。`www/assets/sfx/` に同梱している。
+ * 合成音（このファイルの下の play()）と同じ名前で鳴らし、音源が読めていれば
+ * 音源を優先する（読めない環境・読み込み前は合成音がそのまま鳴る）。
+ * ※ Kenney の UI 音は .ogg で iOS の WebView が再生できないため採用していない
+ *   （決定音・キャンセル音は効果音ラボの mp3 を使う）。
+ */
+export const SAMPLE_FILES = Object.freeze({
+  start: ['assets/sfx/start-gong.mp3', 0.85],
+  timeup: ['assets/sfx/end-gong.mp3', 0.8],
+  pickup: ['assets/sfx/pickup-sparkle.mp3', 0.75],
+  deliver: ['assets/sfx/deliver-ching.mp3', 0.85],
+  stealVoice: ['assets/sfx/steal-voice.mp3', 0.95],
+  arrest: ['assets/sfx/arrest-thud.mp3', 0.9],
+  jailVoice: ['assets/sfx/jail-voice.mp3', 0.9],
+  expose: ['assets/sfx/expose-sting.mp3', 0.8],
+  alarm: ['assets/sfx/warning.mp3', 0.8],
+  rescue: ['assets/sfx/flee.mp3', 0.7],
+  win: ['assets/sfx/cheer.mp3', 0.7],
+  decide: ['assets/sfx/decide.mp3', 0.75],
+  cancel: ['assets/sfx/cancel.mp3', 0.75],
+});
 
 /** ゲームのイベント → 効果音名。鳴らさないイベントは null。 */
 export function pickSfx(e, playerTeam = null) {
@@ -101,6 +134,11 @@ export class AudioEngine {
     // resume() では戻らない（ホーム往復・画面収録・着信のあとになる）。
     this._ct = 0; // 前回見た currentTime
     this._ctAt = 0; // その時点の実時刻（performance.now）
+    // ---- Build 12: 音源ファイル（効果音ラボ）----
+    this.samples = new Map();
+    this._samplesLoading = false;
+    this._samplesReady = false;
+    this._sampleFailed = false;
   }
 
   _now() {
@@ -331,6 +369,8 @@ export class AudioEngine {
     const ctx = this.ensureCtx();
     if (!ctx) return false;
     this.revive();
+    // Build 12: 最初のタップで音源の読み込みを始める（再生は待たせない）
+    this.loadSamples();
     return true;
   }
 
@@ -396,6 +436,76 @@ export class AudioEngine {
     }
   }
 
+  // ---- Build 12: 音源ファイル -------------------------------------------
+  /**
+   * `www/assets/sfx/*.mp3` を読み込んで AudioContext で使える形にする。
+   * 最初のタップ（unlock）のあとに1回だけ、裏で読み込む（待たせない）。
+   */
+  async loadSamples() {
+    if (this._samplesReady || this._samplesLoading || this._sampleFailed) return;
+    if (!this.available) return;
+    this._samplesLoading = true;
+    try {
+      const ctx = this.ensureCtx();
+      if (!ctx) {
+        this._sampleFailed = true;
+        return;
+      }
+      await Promise.all(
+        Object.entries(SAMPLE_FILES).map(async ([name, [url]]) => {
+          try {
+            const res = await fetch(url);
+            if (!res.ok) return;
+            const buf = await res.arrayBuffer();
+            const audio = await ctx.decodeAudioData(buf);
+            this.samples.set(name, audio);
+          } catch {
+            /* 読めない音源は合成音で代用する */
+          }
+        }),
+      );
+      this._samplesReady = true;
+    } finally {
+      this._samplesLoading = false;
+    }
+  }
+
+  /** 音源が読めていれば鳴らす（鳴らせたら true） */
+  _playSample(name) {
+    const buf = this.samples.get(name);
+    const ctx = this.ctx;
+    if (!buf || !ctx || !this.sfxBus || ctx.state !== 'running') return false;
+    try {
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      const gain = ctx.createGain();
+      gain.gain.value = SAMPLE_FILES[name]?.[1] ?? 0.85;
+      src.connect(gain);
+      gain.connect(this.sfxBus);
+      src.start();
+      // 同じ音が重なりすぎないよう、鳴っている本数を軽く制限する
+      this._live = (this._live || []).filter((s) => {
+        try {
+          return s.playbackState !== 'ended';
+        } catch {
+          return false;
+        }
+      });
+      if (this._live.length > 6) {
+        try {
+          this._live[0].stop();
+        } catch {
+          /* すでに止まっている */
+        }
+        this._live.shift();
+      }
+      this._live.push(src);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   // ---- 効果音 -----------------------------------------------------------
   play(name) {
     if (!this.enabled) return false;
@@ -415,6 +525,9 @@ export class AudioEngine {
     const last = this._last.get(name) ?? -1;
     if (now - last < 0.035) return false;
     this._last.set(name, now);
+
+    // Build 12: 音源ファイルがあればそれを鳴らす（合成音は読み込み前の代用）
+    if (this._playSample(name)) return true;
 
     switch (name) {
       case 'tap':
@@ -513,6 +626,24 @@ export class AudioEngine {
           [69, 0, 0.18], [65, 0.16, 0.18], [62, 0.32, 0.18], [57, 0.48, 0.4],
         ], { type: 'triangle', gain: 0.2 });
         this.tone(midi(45), { type: 'sine', gain: 0.14, dur: 0.5, at: 0.48 });
+        break;
+      // ---- Build 12: 音源が読めない時の代用 ----
+      case 'timeup':
+        this.tone(midi(40), { type: 'sine', gain: 0.2, dur: 0.9 });
+        this.tone(midi(33), { type: 'sine', gain: 0.16, dur: 1.1, at: 0.5 });
+        this.noise({ dur: 0.5, gain: 0.05, lp: 1400 });
+        break;
+      case 'stealVoice':
+        this.seq([[86, 0, 0.1], [93, 0.08, 0.2]], { type: 'triangle', gain: 0.2 });
+        break;
+      case 'jailVoice':
+        this.seq([[62, 0, 0.16], [57, 0.14, 0.16], [50, 0.28, 0.34]], { type: 'triangle', gain: 0.18 });
+        break;
+      case 'decide':
+        this.seq([[79, 0, 0.08], [86, 0.07, 0.18]], { type: 'sine', gain: 0.16 });
+        break;
+      case 'cancel':
+        this.seq([[74, 0, 0.08], [66, 0.07, 0.16]], { type: 'sine', gain: 0.14 });
         break;
       default:
         return false;

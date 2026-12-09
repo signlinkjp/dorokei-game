@@ -231,12 +231,14 @@ test('音: 復帰用の入口が main.js から呼ばれている', () => {
 
 // ---- 2. 触れているのに確保できないバグ -------------------------------------
 test('確保: 判定距離を体の大きさより広くとってある（触れて見える距離で捕まる）', () => {
-  assert.ok(CFG.arrestRange >= 2.3, `確保距離が狭すぎる (${CFG.arrestRange})`);
-  assert.ok(CFG.arrestRange > CFG.radius * 2 + 0.8, '体（半径0.62）が重なる距離より判定が狭い');
+  // Build 12: 体を小さくした（半径 0.62 → 0.46）ので、確保距離も 2.0m に見直した。
+  // それでも「体の重なり（0.92m）」より1m以上外側で、見た目の接触で捕まる。
+  assert.ok(CFG.arrestRange >= 1.95, `確保距離が狭すぎる (${CFG.arrestRange})`);
+  assert.ok(CFG.arrestRange > CFG.radius * 2 + 0.9, '体が重なる距離より判定が狭い');
   assert.ok(CFG.arrestCooldown <= 2.0, `確保クールタイムが長すぎる (${CFG.arrestCooldown})`);
 });
 
-test('確保: 2.2m（旧判定1.9では届かない距離）で触れていれば1フレームで確保できる', () => {
+test('確保: 1.9m（体が触れて見える距離）で触れていれば1フレームで確保できる', () => {
   const g = newGame();
   const cop = g.agents.find((a) => a.role === ROLE.COP);
   const thief = g.agents.find((a) => a.role === ROLE.THIEF);
@@ -244,7 +246,7 @@ test('確保: 2.2m（旧判定1.9では届かない距離）で触れていれ�
   thief.x = 0;
   thief.z = 0;
   thief.path = null;
-  cop.x = 2.2;
+  cop.x = 1.9;
   cop.z = 0;
   cop.path = null;
   cop.arrestCd = 0;

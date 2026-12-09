@@ -230,7 +230,17 @@ const audio = new AudioEngine({ enabled: settings.sound !== false });
 // iOS は電話・Siri・画面収録・バックグラウンド復帰で AudioContext が
 // suspended / interrupted のまま固まり、resume() を呼ばない限り二度と鳴らない。
 // 操作のたび・前面に戻った時に必ず起こし、フレームごとに見張る。
-const wakeAudio = () => audio.revive();
+// Build 12: 最初のタップで効果音の音源（assets/sfx）も読み込み始める。
+// スプラッシュを飛ばすタップ→タイトルの START までに読み終わるので、
+// 試合開始のゴングから音源で鳴る（読み終わる前は合成音が代わりに鳴る）。
+let samplesRequested = false;
+const wakeAudio = () => {
+  audio.revive();
+  if (!samplesRequested) {
+    samplesRequested = true;
+    audio.loadSamples();
+  }
+};
 document.addEventListener('pointerdown', wakeAudio, { capture: true, passive: true });
 document.addEventListener('touchend', wakeAudio, { capture: true, passive: true });
 document.addEventListener('keydown', wakeAudio, { capture: true, passive: true });
@@ -528,6 +538,8 @@ function openModal(name) {
 
 function closeModal() {
   ui.modal.classList.add('hidden');
+  // Build 12: 閉じる音（効果音ラボのキャンセル音。読めない環境では合成音）
+  audio.play('cancel');
 }
 // ---- Build 8: DOROKEI PRO（ステージの解放） -------------------------------
 let proPriceLabel = PRO_FALLBACK_PRICE;
@@ -927,7 +939,8 @@ function closePause() {
 ui.menuBtn.addEventListener('click', openPause);
 ui.pauseClose.addEventListener('click', closePause);
 ui.pauseResume.addEventListener('click', () => {
-  audio.play('tap');
+  // Build 12: 「つづける」は決定音
+  audio.play('decide');
   closePause();
 });
 ui.pause.addEventListener('click', (e) => {
@@ -1392,8 +1405,13 @@ function updateHud(dt) {
       ui.eventFeed.appendChild(div);
       // Build 7: お宝が移動したら、左端に短い案内を出す（画面中央は空けたまま）
       if (e.type === 'relocate') showTreasureNotice(e);
+      // Build 12: タイムアップはゴング → 勝敗のメロディの順
+      if (e.type === 'end') audio.play('timeup');
       const sfx = pickSfx(e, game.player?.team);
       if (sfx) audio.play(sfx);
+      // Build 12: 効果音ラボのセリフ（自分の宝奪取・自分の確保）
+      if (e.type === 'pickup' && game.player && e.by === game.player.id) audio.play('stealVoice');
+      if (e.type === 'arrest' && game.player && e.target === game.player.id) audio.play('jailVoice');
       // 自分が発覚・寝返りしたらカードを即切り替える
       if (game.player && e.by === game.player.id) {
         if (e.type === 'betray') {
@@ -1408,15 +1426,22 @@ function updateHud(dt) {
       // Build 10: スパイ発覚・寝返りは全体バナーで知らせる
       if (e.type === 'expose' || e.type === 'betray') {
         const who = game.agents.find((a) => a.id === e.by);
+        // Build 12: 正体（人狼警察／潜入捜査官）と寝返り先を添える
+        const toName = e.to === 'cop' ? t('team.cop', lang()) : t('team.thief', lang());
         if (e.type === 'expose') {
           showBanner(
-            t('banner.expose', lang()).replace('{name}', who?.name ?? ''),
+            t('banner.expose', lang())
+              .replace('{name}', who?.name ?? '')
+              .replace('{role}', e.roleName ?? '')
+              .replace('{team}', toName),
             'expose',
           );
         } else {
-          const teamName = e.to === 'cop' ? t('team.cop', lang()) : t('team.thief', lang());
           showBanner(
-            t('banner.betray', lang()).replace('{name}', who?.name ?? '').replace('{team}', teamName),
+            t('banner.betray', lang())
+              .replace('{name}', who?.name ?? '')
+              .replace('{from}', e.fromName ?? '?')
+              .replace('{to}', toName),
             'betray',
           );
         }

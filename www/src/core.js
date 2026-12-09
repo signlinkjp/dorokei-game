@@ -88,22 +88,46 @@ export function betrayRoleOf(role) {
   return role;
 }
 
+/**
+ * Build 12: ログ・バナー用の短い役名。
+ * 「ドロボウE が泥棒へ寝返った」だけだと、もともと泥棒表記の相手が
+ * なぜもう一度「泥棒へ」なのか分からない（トモアキさん指摘 12-09）。
+ * 正体（人狼警察・潜入捜査官）を添えて、何が起きたかを一目で伝える。
+ */
+export function spyRoleLabel(role) {
+  if (role === ROLE.COP_SPY) return '人狼警察';
+  if (role === ROLE.THIEF_SPY) return '潜入捜査官';
+  return role === ROLE.COP ? '警官' : '泥棒';
+}
+
+/** 見た目の陣営の呼び名（寝返り先） */
+export function looksLabel(role) {
+  return looksLike(role) === 'cop' ? '警察' : '泥棒';
+}
+
 export const CFG = Object.freeze({
   duration: 300, // 広い街に合わせた制限時間（秒）
   treasureCount: 5, // 配置するお宝の数
   treasureRequired: 5, // 泥棒が全部運ばないと勝てない（=1つでも守れば警察の勝ち）
   treasureSpots: 10, // お宝候補スポット数
-  speed: { cop: 6.3, thief: 6.9, carry: 6.2 }, // 運搬中は遅くなる（Build 4 で再調整）
-  copDash: 1.16, // Build 4: 追跡が強すぎて運搬が全部つかまっていたので緩めた
-  radius: 0.62,
+  // Build 12: 警察と泥棒の基本速度を同じにし、両方とも少しだけ上げた（トモアキさん指定）。
+  //   6.3 / 6.9 → 7.2 / 7.2。運搬中だけ「ほんの少し」遅い 6.9（約4%減）。
+  speed: { cop: 7.2, thief: 7.2, carry: 6.9 },
+  // Build 12: 同速になったので、追跡中のダッシュは控えめ（1.16 → 1.06）。
+  copDash: 1.06,
+  // Build 12: キャラを小さくしたのに合わせて当たり判定も縮小（0.62 → 0.46）。
+  //   夜の街の細い通路・歩道橋の下で「見えない壁」に引っかからなくなる。
+  radius: 0.46,
   // Build 6: 「触れているのに捕まらない」の修正。
   // 見た目の体が重なる距離（半径0.62＋0.62＝1.24m）より、判定は必ず外側に置く。
   // 1.9 → 2.35m に広げ、押し合い（separateAgents）の後に必ずもう一度判定する。
-  arrestRange: 2.35,
+  // Build 12: 体が小さくなったので確保距離も調整（2.35 → 2.0）。
+  //   半径0.46×2＝0.92m より十分外側で、見た目の接触より確実に広い。
+  arrestRange: 2.0,
   // Build 6: 1人確保したあと 5.5秒も次の泥棒を捕まえられず、追いついても
   // すり抜けるように見えていた。2秒に短縮（連続で牢屋送りにできる）。
   arrestCooldown: 2.0,
-  pickupRange: 2.0,
+  pickupRange: 1.9, // Build 12: 体の縮小に合わせて少しだけ狭く
   actionRange: 2.9,
   actionTime: 1.5,
   whistleRange: 11,
@@ -136,7 +160,7 @@ export const CFG = Object.freeze({
   returnCooldown: 5, // Build 5: お宝を戻したあと、次の戻し作業までの間隔（トモアキさん指定で36 → 5秒）
   bushDodge: 4.5, // 泥棒が茂みへ逃げ込む距離
   // ---- Build 4 ----
-  touchRescueRange: 1.6, // 捕まっていない泥棒が牢屋の仲間にタッチして救出できる距離
+  touchRescueRange: 1.45, // 捕まっていない泥棒が牢屋の仲間にタッチして救出できる距離（Build 12: 1.6 → 1.45）
   stuckAfter: 0.35, // この秒数ぶん進めていなければ「引っかかった」とみなして回り込む
   detourTime: 1.0, // 回り込みを続ける秒数
   spyClearRange: 9.0, // 人狼警察が牢屋へ向かうのは、この距離に警官がいない時だけ
@@ -162,7 +186,7 @@ export const CFG = Object.freeze({
   pathKeep: 0.45, // A*経路に乗ったら、直線が見通せてもこの秒数は経路を辿る（経路↔直線の振動防止）
   // ---- Build 8: ステージの仕掛け ----
   alarmPingTtl: 5.0, // 赤外線警報で警官に知れる秒数（博物館）
-  blackoutVision: 0.55, // 停電中、警官の視界が何倍になるか（夜の街）
+  blackoutVision: 0.68, // 停電中、警官の視界が何倍になるか（夜の街。Build 12: 0.55 → 0.68）
   // ---- Build 4: 参加人数 ----
   playerOptions: [4, 5, 6, 7, 8, 9, 10], // 設定で選べる参加人数（最大10名）
   minPlayers: 4,
@@ -1255,7 +1279,10 @@ export class Game {
       type: 'expose',
       by: agent.id,
       witness: witness?.id ?? null,
-      label: `⚠️ スパイ発覚！ ${agent.name} は${this.cfg.detainTime}秒拘束 → 見た目どおりの陣営へ寝返り`,
+      role: agent.role,
+      roleName: spyRoleLabel(agent.role),
+      to: looksLike(agent.role),
+      label: `⚠️ スパイ発覚！ ${agent.name}（${spyRoleLabel(agent.role)}）→ ${this.cfg.detainTime}秒拘束のあと${looksLabel(agent.role)}へ`,
     });
     return true;
   }
@@ -1318,12 +1345,16 @@ export class Game {
     agent.z = this.map.jailDoor.z - 1.8;
     this.stats.defections++;
     const toLabel = agent.team === 'cop' ? '警察' : '泥棒';
+    const fromLabel = next === ROLE.COP ? spyRoleLabel(ROLE.COP_SPY) : spyRoleLabel(ROLE.THIEF_SPY);
     this.pushEvent({
       type: 'betray',
       by: agent.id,
       from,
       to: agent.team,
-      label: `🎭 ${agent.name}がスパイ発覚！${toLabel}へ寝返った！`,
+      fromRole: next === ROLE.COP ? ROLE.COP_SPY : ROLE.THIEF_SPY,
+      fromName: fromLabel,
+      toName: toLabel,
+      label: `🎭 ${agent.name}（${fromLabel}）が${toLabel}へ寝返り！`,
     });
     return true;
   }
@@ -2892,11 +2923,12 @@ export class Game {
     }
     if (this.time <= 0) {
       // Build 10: 時間切れの時点でお宝の過半数を守っていれば警察の勝ち
-      const left = this.securedCount;
+      // Build 12: 文言を修正（以前は1個でも運ばれていると「守りきった」と出ていた）
+      const shipped = this.securedCount;
       this.finish(
         'cops',
-        left > 0
-          ? `時間切れ・お宝${left}/${this.cfg.treasureRequired}を守りきった`
+        shipped > 0
+          ? `時間切れ・お宝${shipped}/${this.cfg.treasureRequired}しか運ばれず、過半数を守りきった`
           : '時間切れ・お宝をすべて守りきった',
       );
     }

@@ -554,7 +554,8 @@ test('POLICE ロゴを警察の背中に入れ、頭上に極小の YOU / A / B 
   assert.match(js, /tagTexture/);
   assert.match(js, /tagLetter/);
   assert.match(js, /a\.isPlayer \? 'YOU' : tagLetter\(a\.name\)/);
-  assert.match(js, /tag\.scale\.set\(a\.isPlayer \? [\d.]+ : [\d.]+/);
+  // Build 12: タグの大きさは TAG_WORLD（ワールド値）で持ち、CHAR_SCALE で割って付ける
+  assert.match(js, /tag\.scale\.set\(tagSize\[0\] \/ CHAR_SCALE, tagSize\[1\] \/ CHAR_SCALE, 1\)/);
   // 寝返りで見た目が変わったらタグの色も合わせる
   assert.match(js, /g\.userData\.look !== a\.looks/);
 });
