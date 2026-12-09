@@ -141,7 +141,7 @@ jobs:
           grep -q 'export function splitTeams' www/src/core.js
           grep -q 'export function treasureCountFor' www/src/core.js
           grep -q 'maxPlayers: 10' www/src/core.js
-          grep -q 'touchRescueRange: 1.6' www/src/core.js
+          grep -q 'touchRescueRange: 1.45' www/src/core.js
           grep -q 'rescueImmunity: 2.5' www/src/core.js
           grep -q 'spyAlertRange: 14' www/src/core.js
           grep -q 'pickJailTarget' www/src/core.js
@@ -160,7 +160,7 @@ jobs:
           grep -q 'id="spyAlert"' www/index.html
           # Build 6: 触れているのに確保できないバグ／役ヒント ON・OFF／スパイだけ残った時の決着／
           #          音の時計停止（currentTime）検知
-          grep -q 'arrestRange: 2.35' www/src/core.js
+          grep -q 'arrestRange: 2.0' www/src/core.js
           grep -q 'arrestCooldown: 2.0' www/src/core.js
           grep -q 'resolveArrests' www/src/core.js
           grep -q 'freeCatchableThieves' www/src/core.js
@@ -185,8 +185,8 @@ jobs:
           grep -q 'const CSS_W = 176' www/src/minimap.js
           grep -q 'width: 160px !important' www/styles.css
           grep -q 'width: 156px !important' www/styles.css
-          grep -q 'const CHAR_SCALE = 1.16' www/src/render.js
-          grep -q 'tag.scale.set(a.isPlayer ? 1.36 : 0.92' www/src/render.js
+          grep -q 'const CHAR_SCALE = 0.78' www/src/render.js
+          grep -q 'tag.scale.set(tagSize' www/src/render.js
           grep -q 'rescueActionCooldown: 3' www/src/core.js
           ! grep -q 'rescueTouchCd' www/src/core.js
           grep -q 'canRescue' www/src/core.js
