@@ -116,7 +116,8 @@ async function stage(page, opts = {}) {
       }
     }
     D.world.setView('follow');
-    D.world.resetMatchCamera(p, o.yaw ?? 0);
+    if (o.pitch == null) D.world.resetMatchCamera(p, o.yaw ?? 0);
+    else D.world.resetMatchCamera(p, o.yaw ?? 0, o.pitch);
     D.world.snapCamera();
   }, opts);
 }
@@ -214,7 +215,8 @@ if (want('02')) {
 // ---- 3. 夜の街：歩道橋の入口（西側スロープの前） ----------------------------
 if (want('03')) {
   const page = await openPage('?demo=1&pro=1&stage=night&seed=7&warp=40', PHONE);
-  await stage(page, { player: [-4.6, -54, 0, 0] });
+  // 昇り口の全景（スロープ・BRIDGE 看板・空いた東レーン）
+  await stage(page, { player: [-4.4, -40, 0, 0], yaw: -1.9, pitch: 0.92 });
   await shoot(page, '03-night-bridge-entrance.png');
   await closePage(page);
 }
