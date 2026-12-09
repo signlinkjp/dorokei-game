@@ -3092,6 +3092,9 @@ export class World {
     if ((player.level || 0) === 1) return null;
     let best = null;
     for (const h of this.map.high || []) {
+      // 低い天井（歩道橋 2.6m）だけが対象。博物館の2F（4.2m）は
+      // これまで通りカメラが上に出ても見えるので、操作感を変えない。
+      if (h.y > 3.2) continue;
       if (Math.abs(player.x - h.x) > h.w / 2) continue;
       if (Math.abs(player.z - h.z) > h.d / 2) continue;
       if ((player.y || 0) > h.y - 0.6) continue; // もう上に立っている
